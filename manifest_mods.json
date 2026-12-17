@@ -1,0 +1,38 @@
+{
+  "launcher_version": "4.4.5-br1",
+  "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
+  "mods": [
+    {
+      "id": "legenda-ptbr",
+      "name": "Legenda & Menus PT-BR + HUD Ajustado",
+      "version": "1.1.0",
+      "description": "Ativa menus e legendas em portugues brasileiro e posiciona a legenda acima do contador de FPS.",
+      "size_mb": 7.8,
+      "download_url": "HOSPEDAGEM_AQUI/ativar_ptbr_gtav_android.zip"
+    },
+    {
+      "id": "policia-br-veiculos",
+      "name": "Policia BR: 20 Viaturas Brasileiras",
+      "version": "1.0.0",
+      "description": "DLC nativo com 20 viaturas (PMESP, ROTA, BAEP, ROCAM, PRF, Aguia, SAMU, Bombeiros).",
+      "size_mb": 552.6,
+      "download_url": "HOSPEDAGEM_AQUI/Mod_Policia_BR_GTAV_Android.zip"
+    },
+    {
+      "id": "policia-br-script",
+      "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
+      "version": "1.0.0",
+      "description": "Script nativo .ysc com ocorrencias COPOM, voz de prisao, algemar, reforco PM/ROTA/Aguia e menu no celular.",
+      "size_mb": 0.3,
+      "download_url": "HOSPEDAGEM_AQUI/script_wasm_policia.rpf"
+    },
+    {
+      "id": "policia-br-fardas",
+      "name": "Policia BR: Fardas Brasileiras (EUP)",
+      "version": "1.0.0",
+      "description": "Fardas PMESP, ROTA, BAEP, PRF e Policia Federal adaptadas para Android.",
+      "size_mb": 150.1,
+      "download_url": "HOSPEDAGEM_AQUI/eup_android_dlc.zip"
+    }
+  ]
+}

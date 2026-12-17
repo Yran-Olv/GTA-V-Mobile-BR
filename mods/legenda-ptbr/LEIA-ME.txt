@@ -1,0 +1,38 @@
+GTA V Android Port (Grand-V Mobile / com.playgta5.launcher)
+Ativador automatico de Menus e Legendas em Portugues (PT-BR)
+============================================================
+
+Este pacote NAO contem arquivos protegidos da Rockstar Games.
+Ele apenas aproveita os arquivos portuguese.rpf e portuguese_REL.rpf
+que JA estao instalados no seu aparelho e atualiza o seu proprio
+manifest.json com os tamanhos exatos (evitando o erro "DOWNLOAD STORY"
+e funcionando em qualquer versao dos arquivos do jogo).
+
+Antes de rodar:
+- Feche o GTA V Launcher completamente (remova dos apps recentes).
+
+OPCAO 1 — Pelo PC Windows (mais facil, 1 clique):
+1. Ative "Depuracao USB" no celular e conecte no PC via USB.
+2. Extraia este ZIP no PC.
+3. Clique duas vezes em "ativar_ptbr_windows_adb.bat".
+   (Requer adb.exe instalado no PATH ou na mesma pasta.)
+
+OPCAO 2 — Direto no celular (sem PC, usando Shizuku + Termux/rish):
+1. Extraia este ZIP em qualquer pasta do celular (ex.: Download/ptbr/).
+2. Abra o shell com permissao Shizuku (rish) e rode:
+   sh /sdcard/Download/ptbr/ativar_ptbr.sh
+
+OPCAO 3 — Pelo PC Linux/macOS (via ADB ou pasta MTP montada):
+- Via ADB:
+  adb push ativar_ptbr.sh /data/local/tmp/ && adb shell sh /data/local/tmp/ativar_ptbr.sh
+- Via MTP (pasta montada):
+  sh ativar_ptbr.sh "/caminho/para/Android/data/com.playgta5.launcher"
+
+Para voltar ao ingles depois:
+- Rode o script "restaurar_ingles.sh" da mesma forma (o backup e criado
+  automaticamente em Android/data/com.playgta5.launcher/files/lang_backup_en/).
+
+Depois de aplicar:
+- Abra o GTA V Launcher e inicie o Modo Historia.
+- Se as legendas nao aparecerem, ative em:
+  Pausa -> Configuracoes -> Tela -> Legendas: Ligado.
