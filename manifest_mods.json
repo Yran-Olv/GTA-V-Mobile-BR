@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.50-br",
-  "launcher_version_code": 78,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.50.apk",
-  "launcher_changelog": "Banner destacado de atualizacao do APK direto na tela inicial (MODO HISTORIA) com verificacao automatica ao retornar para a launcher, painel PM 100% sincronizado (10 acoes: Parceiro PM no carro, Revistar Suspeito, Reforcos) e icones vetoriais sem emojis.",
+  "launcher_version": "1.0.51-br",
+  "launcher_version_code": 79,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.51.apk",
+  "launcher_changelog": "Botao PM alinhado pixel-a-pixel com o tamanho, altura e espacamento dos botoes do topo (acompanha automaticamente a pe e dentro do carro) + texto PM centralizado + banner de atualizacao na tela inicial.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
