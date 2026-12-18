@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.49-br";
-    private static final int CURRENT_VERSION_CODE = 77;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.50-br";
+    private static final int CURRENT_VERSION_CODE = 78;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
     private File pendingApkInstallFile = null;
     private boolean pendingApkDownloadAfterPerm = false;
     private boolean updatePromptShownThisSession = false;
+    private long lastManifestCheckMs = 0L;
 
     private static final int REQUEST_IMPORT_SAVE = 1001;
     private String installDir;
@@ -168,6 +169,10 @@ public class MainActivity extends Activity {
                 pendingApkDownloadAfterPerm = false;
                 startApkUpdateDownload();
             }
+        }
+        // Auto-recheck manifest/APK updates when returning to the launcher (throttled to 30s)
+        if (!isDownloading && !isUpdatingApk && (System.currentTimeMillis() - lastManifestCheckMs) > 30000L) {
+            fetchManifestAsync(false);
         }
     }
 
@@ -470,6 +475,61 @@ public class MainActivity extends Activity {
             return;
         }
 
+        LinearLayout homeOuter = new LinearLayout(this);
+        homeOuter.setOrientation(LinearLayout.VERTICAL);
+
+        // Prominent APK Update Banner right at the top of the Home screen whenever a newer APK exists!
+        if (apkUpdateAvailable && !remoteApkVersion.isEmpty()) {
+            LinearLayout updBanner = new LinearLayout(this);
+            updBanner.setOrientation(LinearLayout.HORIZONTAL);
+            updBanner.setGravity(Gravity.CENTER_VERTICAL);
+            updBanner.setBackground(makeCardBg(Color.parseColor("#0B2A1E"), Color.parseColor("#10B981"), 10));
+            updBanner.setPadding(dp(14), dp(9), dp(14), dp(9));
+            updBanner.setClickable(true);
+            updBanner.setOnClickListener(v -> showApkUpdateDialog(true));
+            LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ubLp.bottomMargin = dp(10);
+
+            android.widget.ImageView updIcon = new android.widget.ImageView(this);
+            updIcon.setImageDrawable(UiIcons.make(this, UiIcons.UPDATE, 22, Color.parseColor("#34D399")));
+            LinearLayout.LayoutParams uiLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            uiLp.rightMargin = dp(10);
+            updBanner.addView(updIcon, uiLp);
+
+            LinearLayout updTxt = new LinearLayout(this);
+            updTxt.setOrientation(LinearLayout.VERTICAL);
+            TextView updTitle = new TextView(this);
+            updTitle.setText("NOVA ATUALIZACAO DA LAUNCHER DISPONIVEL: v" + remoteApkVersion);
+            updTitle.setTextColor(Color.parseColor("#34D399"));
+            updTitle.setTextSize(12);
+            updTitle.setTypeface(null, Typeface.BOLD);
+            updTxt.addView(updTitle);
+
+            TextView updSub = new TextView(this);
+            updSub.setText(remoteApkChangelog != null && !remoteApkChangelog.isEmpty()
+                ? remoteApkChangelog
+                : ("Sua versao: v" + CURRENT_LAUNCHER_VERSION + " • Toque para atualizar automaticamente"));
+            updSub.setTextColor(Color.parseColor("#D1FAE5"));
+            updSub.setTextSize(11);
+            updSub.setMaxLines(1);
+            updSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            updTxt.addView(updSub);
+            updBanner.addView(updTxt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button updNowBtn = createActionButton(isUpdatingApk ? "ATUALIZANDO..." : "ATUALIZAR AGORA", "#10B981", "#0A0D12");
+            UiIcons.setLeft(updNowBtn, isUpdatingApk ? UiIcons.WAIT : UiIcons.UPDATE, 14, Color.parseColor("#0A0D12"));
+            updNowBtn.setEnabled(!isUpdatingApk);
+            updNowBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+            updNowBtn.setOnClickListener(v -> startApkUpdateDownload());
+            LinearLayout.LayoutParams unbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            unbLp.leftMargin = dp(10);
+            updBanner.addView(updNowBtn, unbLp);
+
+            homeOuter.addView(updBanner, ubLp);
+        }
+
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -586,7 +646,10 @@ public class MainActivity extends Activity {
         rightCol.addView(c2Wrap, c2Lp);
 
         grid.addView(rightCol, rcLp);
-        contentContainer.addView(grid);
+        homeOuter.addView(grid, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        contentContainer.addView(homeOuter, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         refreshStatusCards();
     }
 
@@ -2037,6 +2100,7 @@ public class MainActivity extends Activity {
     }
 
     private void fetchManifestAsync(final boolean manualCheck) {
+        lastManifestCheckMs = System.currentTimeMillis();
         if (manualCheck) {
             Toast.makeText(this, "Verificando atualizacoes da Launcher e Mods...", Toast.LENGTH_SHORT).show();
         }
@@ -2084,6 +2148,8 @@ public class MainActivity extends Activity {
                         modItems.clear();
                         modItems.addAll(parsed);
                     }
+                    boolean bannerChanged = (apkUpdateAvailable != hasApkUpdate)
+                        || (hasApkUpdate && !rVer.equals(remoteApkVersion));
                     remoteApkVersion = rVer;
                     remoteApkVersionCode = rCode;
                     remoteApkUrl = finalApkUrl;
@@ -2091,7 +2157,9 @@ public class MainActivity extends Activity {
                     apkUpdateAvailable = hasApkUpdate;
 
                     refreshStatusCards();
-                    if (activeTab == 2 && activeSettingsPage == 3) {
+                    if (activeTab == 0 && !isDownloading && !installHasError && (bannerChanged || hasApkUpdate)) {
+                        showHomeTab();
+                    } else if (activeTab == 2 && activeSettingsPage == 3) {
                         showSettingsTab();
                     }
 

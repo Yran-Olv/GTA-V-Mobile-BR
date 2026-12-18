@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.49-br",
-  "launcher_version_code": 77,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.49.apk",
-  "launcher_changelog": "Painel PM completo (10 acoes funcionando 100% via pulso sincronizado): Parceiro PM que entra no seu carro e da cobertura, Revistar Suspeito (Busca Pessoal), Dar Voz de Prisao, Prender/Algemar, Reforcos, Aguia, SAMU e botao PM reposicionado fora dos icones do carro.",
+  "launcher_version": "1.0.50-br",
+  "launcher_version_code": 78,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.50.apk",
+  "launcher_changelog": "Banner destacado de atualizacao do APK direto na tela inicial (MODO HISTORIA) com verificacao automatica ao retornar para a launcher, painel PM 100% sincronizado (10 acoes: Parceiro PM no carro, Revistar Suspeito, Reforcos) e icones vetoriais sem emojis.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
