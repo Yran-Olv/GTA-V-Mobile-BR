@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,16 +16,19 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.lang.reflect.Field;
 import java.util.HashSet;
 
 /**
- * Floating native Android quick-access icon ("PM") + full-name Police BR panel
- * overlaid cleanly on top of dev.muguet.GameActivity without touching TouchControls HUD.
+ * Floating native Android quick-access icon ("★ PM") + full-name Police BR panel
+ * attached directly into dev.muguet.GameActivity.overlay (the TYPE_APPLICATION_PANEL HUD window)
+ * so touches are ALWAYS received above TouchControls!
  */
 public class PoliceOverlay {
 
+    private static final String TAG = "GTAVBR-PM";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static void attach(final Activity act) {
@@ -32,16 +36,49 @@ public class PoliceOverlay {
         try { GameTelemetry.start(act); } catch (Throwable ignored) {}
         MAIN.post(() -> {
             try {
-                // Force screen to ALWAYS stay on while in-game
                 if (act.getWindow() != null) {
                     act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     View decor = act.getWindow().getDecorView();
                     if (decor != null) decor.setKeepScreenOn(true);
                 }
-                installOverlay(act);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
+            waitForHudOverlayAndInstall(act, 0);
         });
+    }
+
+    private static ViewGroup findHudOverlay(Activity act) {
+        try {
+            Field f = act.getClass().getDeclaredField("overlay");
+            f.setAccessible(true);
+            Object obj = f.get(act);
+            if (obj instanceof ViewGroup) {
+                return (ViewGroup) obj;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /**
+     * GameActivity creates `this.overlay` inside onAttachedToWindow() -> attachHud()
+     * in a TYPE_APPLICATION_PANEL window sitting ABOVE DecorView.
+     * We MUST attach into `this.overlay` (not DecorView) so TouchControls never steals taps!
+     */
+    private static void waitForHudOverlayAndInstall(final Activity act, final int attempt) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        ViewGroup hudRoot = findHudOverlay(act);
+        if (hudRoot != null) {
+            installIntoContainer(act, hudRoot);
+            return;
+        }
+        if (attempt < 60) { // retry up to 15s while attachHud initializes
+            MAIN.postDelayed(() -> waitForHudOverlayAndInstall(act, attempt + 1), 250);
+        } else {
+            // Fallback only if overlay field was somehow absent
+            try {
+                ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
+                if (decor != null) installIntoContainer(act, decor);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private static int dp(Activity act, int v) {
@@ -65,26 +102,29 @@ public class PoliceOverlay {
     }
 
     @SuppressWarnings("unchecked")
-    private static void sendGameKey(final Activity act, final String domCode) {
+    private static void sendGameKey(final Activity act, final String domCode, final String label) {
         try {
             Field f = act.getClass().getDeclaredField("keyboardKeys");
             f.setAccessible(true);
             final HashSet<String> keys = (HashSet<String>) f.get(act);
             if (keys != null) {
                 keys.add(domCode);
+                Log.i(TAG, "sendGameKey DOWN: " + domCode + " (" + label + ")");
                 MAIN.postDelayed(() -> {
                     try {
                         keys.remove(domCode);
-                    } catch (Throwable ignored) {
-                    }
-                }, 140);
+                        Log.i(TAG, "sendGameKey UP: " + domCode);
+                    } catch (Throwable ignored) {}
+                }, 220);
+            } else {
+                Log.w(TAG, "keyboardKeys was null!");
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.e(TAG, "sendGameKey error: " + t.getMessage());
         }
     }
 
-    private static void installOverlay(final Activity act) {
-        ViewGroup root = (ViewGroup) act.getWindow().getDecorView();
+    private static void installIntoContainer(final Activity act, final ViewGroup root) {
         if (root == null) return;
 
         // Prevent duplicate overlay if called twice
@@ -100,7 +140,8 @@ public class PoliceOverlay {
         overlay.setClickable(false);
         overlay.setFocusable(false);
         if (Build.VERSION.SDK_INT >= 21) {
-            overlay.setElevation(dp(act, 24));
+            overlay.setElevation(dp(act, 32));
+            overlay.setTranslationZ(dp(act, 32));
         }
 
         // 1. Dedicated Police BR quick-access toggle button (right next to the top gear button)
@@ -111,9 +152,14 @@ public class PoliceOverlay {
         pmToggle.setTypeface(null, Typeface.BOLD);
         pmToggle.setAllCaps(false);
         pmToggle.setPadding(0, 0, 0, 0);
-        pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#B31D4ED8"), Color.parseColor("#CC93C5FD")));
+        pmToggle.setMinWidth(0);
+        pmToggle.setMinimumWidth(0);
+        pmToggle.setMinHeight(0);
+        pmToggle.setMinimumHeight(0);
+        pmToggle.setFocusable(false);
+        pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
 
-        int btnSize = dp(act, 44);
+        int btnSize = dp(act, 46);
         FrameLayout.LayoutParams toggleLp = new FrameLayout.LayoutParams(btnSize, btnSize);
         toggleLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         toggleLp.topMargin = dp(act, 10);
@@ -123,10 +169,11 @@ public class PoliceOverlay {
         // 2. Expandable Full-Name Police BR Panel (Abordagem & Apoio)
         final LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(makeRoundBg(act, Color.parseColor("#DD0B1220"), Color.parseColor("#993B82F6"), 12));
+        panel.setBackground(makeRoundBg(act, Color.parseColor("#EB0B1220"), Color.parseColor("#CC3B82F6"), 12));
         panel.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 12));
         panel.setVisibility(View.GONE);
         panel.setClickable(true);
+        panel.setFocusable(false);
 
         // Header bar
         LinearLayout header = new LinearLayout(act);
@@ -145,11 +192,11 @@ public class PoliceOverlay {
         TextView closeBtn = new TextView(act);
         closeBtn.setText("  ✕  ");
         closeBtn.setTextColor(Color.parseColor("#F87171"));
-        closeBtn.setTextSize(14);
+        closeBtn.setTextSize(15);
         closeBtn.setTypeface(null, Typeface.BOLD);
         closeBtn.setOnClickListener(v -> {
             panel.setVisibility(View.GONE);
-            pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#B31D4ED8"), Color.parseColor("#CC93C5FD")));
+            pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
         });
         header.addView(closeBtn);
         panel.addView(header);
@@ -182,17 +229,21 @@ public class PoliceOverlay {
                 b.setTextSize(11);
                 b.setTypeface(null, Typeface.BOLD);
                 b.setAllCaps(false);
-                b.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#66FFFFFF"), 8));
-                b.setPadding(dp(act, 10), dp(act, 8), dp(act, 10), dp(act, 8));
+                b.setFocusable(false);
+                b.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#88FFFFFF"), 8));
+                b.setPadding(dp(act, 10), dp(act, 9), dp(act, 10), dp(act, 9));
                 b.setMinHeight(0);
                 b.setMinimumHeight(0);
                 b.setOnClickListener(v -> {
-                    sendGameKey(act, keyCode);
+                    sendGameKey(act, keyCode, label);
                     panel.setVisibility(View.GONE);
-                    pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#B31D4ED8"), Color.parseColor("#CC93C5FD")));
+                    pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
+                    try {
+                        Toast.makeText(act, "★ PM: " + label, Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
                 });
 
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 178), LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 184), LinearLayout.LayoutParams.WRAP_CONTENT);
                 if (c == 0) blp.rightMargin = dp(act, 8);
                 row.addView(b, blp);
             }
@@ -202,7 +253,7 @@ public class PoliceOverlay {
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         panelLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        panelLp.topMargin = dp(act, 62);
+        panelLp.topMargin = dp(act, 64);
         overlay.addView(panel, panelLp);
 
         pmToggle.setOnClickListener(v -> {
@@ -210,16 +261,20 @@ public class PoliceOverlay {
             panel.setVisibility(open ? View.VISIBLE : View.GONE);
             pmToggle.setBackground(makeCircleBg(
                 act,
-                Color.parseColor(open ? "#EE2563EB" : "#B31D4ED8"),
-                Color.parseColor(open ? "#FFFFFFFF" : "#CC93C5FD")
+                Color.parseColor(open ? "#FF2563EB" : "#DD1D4ED8"),
+                Color.parseColor(open ? "#FFFFFFFF" : "#EE93C5FD")
             ));
+            overlay.bringToFront();
+            Log.i(TAG, "PM toggle clicked -> panel " + (open ? "OPEN" : "CLOSED"));
         });
 
         root.addView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        overlay.bringToFront();
+        Log.i(TAG, "PoliceOverlay attached into " + root.getClass().getSimpleName() + " (children=" + root.getChildCount() + ")");
 
-        // Keep overlay above TouchControls even after attachHud() finishes
-        MAIN.postDelayed(overlay::bringToFront, 1200);
-        MAIN.postDelayed(overlay::bringToFront, 3500);
+        // Ensure it stays on top of all HUD views
+        MAIN.postDelayed(overlay::bringToFront, 1000);
+        MAIN.postDelayed(overlay::bringToFront, 3000);
     }
 }
