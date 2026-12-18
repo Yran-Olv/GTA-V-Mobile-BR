@@ -176,6 +176,13 @@ def build_appcheats():
     s.label(lbl_loop)
     s.push_int(0); s.native("WAIT", 1, 0)
 
+    # Safety check: if phone Scaleform movie unloaded/invalid (e.g. after model/cutscene), close cleanly so it never hangs black!
+    l_sf_ok = s.new_label("sf_ok")
+    s.load_global(20364); s.native("HAS_SCALEFORM_MOVIE_LOADED", 1, 1); s.inot(); s.jz(l_sf_ok)
+    s.call("__CLOSE_PHONE_CLEAN")
+    s.call("__CLEANUP_AND_TERMINATE")
+    s.label(l_sf_ok)
+
     # Check Global_20383.f_1 != 9 (phone not closed)
     lbl_closed = s.new_label("phone_closed")
     lbl_after_state = s.new_label("after_state")
@@ -243,6 +250,13 @@ def build_appcheats():
     s.push_int(1); s.ret(0, 1)
     s.label(l_ex_no)
     s.push_int(0); s.ret(0, 1)
+
+    s.func("__CLOSE_PHONE_CLEAN", params=0, num_locals=0)
+    s.push_int(3); s.addr_global(20383); s.ioffset_u8_store(1)
+    s.push_int(1); s.store_global(20370)
+    s.native("DESTROY_MOBILE_PHONE", 0, 0)
+    s.push_int(0); s.native("WAIT", 1, 0)
+    s.ret(0, 0)
 
     s.func("__CLEANUP_AND_TERMINATE", params=0, num_locals=0)
     s.push_int(0); s.native("SET_GAME_PAUSED", 1, 0)
@@ -853,9 +867,9 @@ def build_appcheats():
 
     # =========================================================
     # __CHECK_FOR_SELECTION()
-    # locals: 2=row, 3=act, 4=arg1, 5=arg2
+    # locals: 2=row, 3=act, 4=arg1, 5=arg2, 6=deadline
     # =========================================================
-    s.func("__CHECK_FOR_SELECTION", params=0, num_locals=4)
+    s.func("__CHECK_FOR_SELECTION", params=0, num_locals=5)
     l_sel_end = s.new_label("sel_end")
     s.load_global(20361); s.push_int(0); s.ieq_jz(l_sel_end)
     s.push_int(2); s.load_global(20352); s.call("__IS_PHONE_CTRL"); s.jz(l_sel_end)
@@ -864,10 +878,17 @@ def build_appcheats():
 
     s.load_global(20364); s.push_str("GET_CURRENT_SELECTION"); s.native("BEGIN_SCALEFORM_MOVIE_METHOD", 2, 1); s.drop()
     s.native("END_SCALEFORM_MOVIE_METHOD_RETURN_VALUE", 0, 1); s.store_static(S_RET_HDL)
+    s.native("GET_GAME_TIMER", 0, 1); s.push_int(500); s.iadd(); s.store_local(6)
     l_rw = s.new_label("rw")
     l_rd = s.new_label("rd")
     s.label(l_rw)
     s.load_static(S_RET_HDL); s.native("IS_SCALEFORM_MOVIE_METHOD_RETURN_VALUE_READY", 1, 1); s.inot(); s.jz(l_rd)
+    # Prevent infinite deadlock if phone scaleform resets mid-selection!
+    l_rw_ok = s.new_label("rw_ok")
+    s.native("GET_GAME_TIMER", 0, 1); s.load_local(6); s.igt_jz(l_rw_ok)
+    s.call("__CLOSE_PHONE_CLEAN")
+    s.call("__CLEANUP_AND_TERMINATE")
+    s.label(l_rw_ok)
     s.push_int(0); s.native("WAIT", 1, 0)
     s.j(l_rw)
     s.label(l_rd)
@@ -915,8 +936,9 @@ def build_appcheats():
     s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
     s.j(l_sel_end)
 
-    # 6: Toggle On-Duty / Off-Duty!
+    # 6: Toggle On-Duty / Off-Duty! (Close phone cleanly BEFORE SET_PLAYER_MODEL to avoid black-screen lock!)
     s.label(a_lbls[6])
+    s.call("__CLOSE_PHONE_CLEAN")
     l_go_on = s.new_label("go_on")
     l_td_done = s.new_label("td_done")
     s.push_hash("policia_br")
@@ -931,19 +953,21 @@ def build_appcheats():
     s.push_hash("s_m_y_cop_01"); s.call("__SET_PED_MODEL")
     s.call("__ENSURE_POLICIA_RUNNING")
     s.label(l_td_done)
-    s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
+    s.call("__CLEANUP_AND_TERMINATE")
     s.j(l_sel_end)
 
-    # 7: Set ped model
+    # 7: Set ped model (close phone cleanly BEFORE SET_PLAYER_MODEL!)
     s.label(a_lbls[7])
+    s.call("__CLOSE_PHONE_CLEAN")
     s.load_local(4); s.call("__SET_PED_MODEL")
-    s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
+    s.call("__CLEANUP_AND_TERMINATE")
     s.j(l_sel_end)
 
-    # 8: Set Brazilian EUP preset!
+    # 8: Set Brazilian EUP preset! (close phone cleanly BEFORE SET_PLAYER_MODEL!)
     s.label(a_lbls[8])
+    s.call("__CLOSE_PHONE_CLEAN")
     s.load_local(4); s.call("__SET_EUP_PRESET")
-    s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
+    s.call("__CLEANUP_AND_TERMINATE")
 
     s.label(l_sel_end)
     s.ret(0, 0)
