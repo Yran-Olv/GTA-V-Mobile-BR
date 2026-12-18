@@ -187,12 +187,20 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.36-br");
+        badge.setText("Yran_Dev • v1.0.37-br  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setBackground(makeCardBg(Color.parseColor("#161B22"), Color.parseColor("#30363D"), 20));
         badge.setPadding(dp(14), dp(6), dp(14), dp(6));
+        badge.setClickable(true);
+        badge.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yran-Olv/GTA-V-Mobile-BR")));
+            } catch (Exception e) {
+                Toast.makeText(this, "GitHub: github.com/Yran-Olv/GTA-V-Mobile-BR", Toast.LENGTH_LONG).show();
+            }
+        });
         topBar.addView(badge);
 
         root.addView(topBar);
@@ -226,7 +234,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.36-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.37-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -620,7 +628,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.36-br)")
+            .setTitle("Logs da Launcher (v1.0.37-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
