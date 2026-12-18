@@ -27,8 +27,8 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.3.3",
-      "description": "Script nativo .ysc: corrige tela preta travada no celular ao trocar farda/personagem, botoes rapidos (PM, VOZ, ALG, REF, TAT, AGU) e 6 fardas BR.",
+      "version": "1.4.0",
+      "description": "Script nativo .ysc: Menu visual LSPDFR BR 0.4 na Delegacia (Vestiario, Garagem, Entrar/Sair de Servico), botoes rapidos e 6 fardas BR.",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
     },

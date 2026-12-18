@@ -918,8 +918,17 @@ def build_appcheats():
     s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
     s.j(l_sel_end)
 
-    # 3: Teleport
+    # 3: Teleport (if idx == 0 DP Central, also ensure policia_br station menu is active & close phone!)
     s.label(a_lbls[3])
+    l_tp_norm = s.new_label("tp_norm")
+    s.load_local(4); s.push_int(0); s.ieq_jz(l_tp_norm)
+    s.call("__CLOSE_PHONE_CLEAN")
+    s.load_local(4); s.call("__TELEPORT_TO")
+    s.call("__ENSURE_POLICIA_RUNNING")
+    s.push_str("~b~DELEGACIA PMESP:~w~ Pressione E no marcador azul para abrir o Menu LSPDFR!"); s.call("__NOTIFY")
+    s.call("__CLEANUP_AND_TERMINATE")
+    s.j(l_sel_end)
+    s.label(l_tp_norm)
     s.load_local(4); s.call("__TELEPORT_TO")
     s.load_static(S_CUR_SCR); s.load_static(S_SEL_ROW); s.call("__SHOW_SCREEN")
     s.j(l_sel_end)
@@ -1031,6 +1040,7 @@ def build_appcheats():
     add_row("Entrar de Servico (Modo PM)",   ACT_TOGGLE_DUTY, 0, 0, 8)
     s.label(l_duty_nxt)
 
+    add_row("Ir para Delegacia (Menu LSPDFR)", ACT_TELEPORT, 0, 0, 12)
     add_row("Ocorrencias COPOM",       ACT_OPEN_SCREEN, SCR_PM_CALLS,  0, 12)
     add_row("Abordagem e Apoio PM",    ACT_OPEN_SCREEN, SCR_PM_BACKUP, 0, 6)
     add_row("Viaturas BR (20)",        ACT_OPEN_SCREEN, SCR_PM_VEHS,   0, 3)

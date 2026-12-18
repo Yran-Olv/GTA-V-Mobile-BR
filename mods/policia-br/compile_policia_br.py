@@ -41,8 +41,47 @@ S_CALL_POS_Z      = 29
 S_CALL_HEADING    = 30
 S_LAST_TICK_CHK   = 31
 S_CMD             = 32
+S_ON_DUTY         = 33  # 1 = em servico, 0 = fora de servico (menu DP ativo)
+S_MENU_OPEN       = 34  # 0 = fechado, 1 = menu nativo LSPDFR aberto
+S_MENU_PAGE       = 35  # 0 = principal DP, 1 = vestiario, 2 = garagem
+S_MENU_SEL        = 36  # indice selecionado
+S_MENU_NAV_T      = 37  # timer debounce navegacao
+S_DP_BLIP         = 38  # blip Delegacia Central
 
-STATIC_COUNT = 40
+STATIC_COUNT = 45
+
+DP_EUP_PRESETS = [
+    ("Farda: PMESP Patrulha",
+     [(3, 0, 0), (4, 4, 0), (6, 24, 0), (7, 8, 0), (8, 10, 0), (9, 8, 0), (10, 1, 0), (11, 2, 1)],
+     [(0, 1, 0)]),
+    ("Farda: ROTA",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 0), (8, 10, 1), (9, 8, 0), (10, 1, 1), (11, 10, 4)],
+     [(0, 2, 1)]),
+    ("Farda: BAEP / Forca Tatica",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 4), (10, 2, 0), (11, 10, 0)],
+     [(0, 17, 2)]),
+    ("Farda: PRF Rodoviaria",
+     [(3, 0, 0), (4, 7, 0), (6, 24, 0), (7, 8, 0), (8, 10, 0), (9, 4, 4), (10, 1, 0), (11, 2, 3)],
+     [(0, 4, 0)]),
+    ("Farda: Policia Civil SP",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 0), (10, 2, 0), (11, 10, 0)],
+     [(0, 2, 1)]),
+    ("Farda: GARRA Tatico",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 1), (10, 2, 0), (11, 10, 0)],
+     [(0, 2, 1)]),
+]
+
+DP_GARAGE_VEHS = [
+    ("Trailblazer PMESP",        "police"),
+    ("Spin PMESP",               "police2"),
+    ("Trailblazer ROTA / BAEP",  "police3"),
+    ("Moto ROCAM (NC 750X)",     "policeb"),
+    ("L200 PRF Rodoviaria",      "sheriff"),
+    ("Renault Duster PMESP",     "policeold1"),
+    ("S10 Tatica PM",            "policet"),
+    ("Policia Federal / Civil",  "fbi"),
+    ("Helicoptero Aguia",        "polmav"),
+]
 
 def build_pm_bit(bit_idx: int):
     s = YscScript(f"pm_b{bit_idx}", static_cnt=0)
@@ -92,6 +131,21 @@ def build_policia_br():
     s.push_int(0); s.store_static(S_LAST_TICK_CHK)
     s.push_int(0); s.store_static(S_SURRENDERED)
     s.push_int(0); s.store_static(S_BAILOUT_DONE)
+    s.push_int(1); s.store_static(S_ON_DUTY)
+    s.push_int(0); s.store_static(S_MENU_OPEN)
+    s.push_int(0); s.store_static(S_MENU_PAGE)
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    s.push_int(0); s.store_static(S_MENU_NAV_T)
+
+    # Create Police Station blip (Mission Row DP Central)
+    s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7)
+    s.native("ADD_BLIP_FOR_COORD", 3, 1); s.store_static(S_DP_BLIP)
+    s.load_static(S_DP_BLIP); s.push_int(60); s.native("SET_BLIP_SPRITE", 2, 0)
+    s.load_static(S_DP_BLIP); s.push_int(3); s.native("SET_BLIP_COLOUR", 2, 0)
+    s.load_static(S_DP_BLIP); s.push_int(0); s.native("SET_BLIP_AS_SHORT_RANGE", 2, 0)
+    s.push_str("STRING"); s.native("BEGIN_TEXT_COMMAND_SET_BLIP_NAME", 1, 0)
+    s.push_str("Delegacia PMESP (LSPDFR BR)"); s.native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", 1, 0)
+    s.load_static(S_DP_BLIP); s.native("END_TEXT_COMMAND_SET_BLIP_NAME", 1, 0)
 
     s.call("__SETUP_RELATIONS")
     s.call("__EQUIP_POLICE_KIT")
@@ -163,6 +217,9 @@ def build_policia_br():
             s.call("__HANDLE_CMD")
         s.label(lbl_q_end)
 
+    # 1c. Native LSPDFR Police Station Marker + Menu (runs every frame at 60 FPS!)
+    s.call("__TICK_STATION_MENU")
+
     # 2. Periodic tick (every 250ms)
     s.native("GET_GAME_TIMER", 0, 1)
     s.store_local(2)
@@ -173,6 +230,10 @@ def build_policia_br():
     s.ige_jz(lbl_loop)
     s.load_local(2)
     s.store_static(S_LAST_TICK_CHK)
+
+    # Only run police duty maintenance & callouts when ON DUTY
+    s.load_static(S_ON_DUTY)
+    s.jz(lbl_loop)
 
     # Keep police friendly & 0 wanted stars
     s.push_int(0); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
@@ -1114,13 +1175,409 @@ def build_policia_br():
     s.label(cmd_lbls[15])
     s.call("__CLEANUP_CALLOUT")
     s.call("__CLEANUP_BACKUP")
+    s.push_int(0); s.store_static(S_ON_DUTY)
+    s.push_int(0); s.store_static(S_MENU_OPEN)
     s.push_int(5); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
     s.native("PLAYER_ID", 0, 1); s.push_int(0); s.native("SET_POLICE_IGNORE_PLAYER", 2, 0)
-    emit_notify_str(s, "~y~COPOM PM:~w~ Voce saiu de servico. Nivel de procurado normal.")
-    s.native("TERMINATE_THIS_THREAD", 0, 0)
+    emit_notify_str(s, "~y~COPOM PM:~w~ Voce saiu de servico. Va ate a Delegacia (E) para retornar!")
 
     s.label(l_end)
     s.ret(1, 0)
+
+    # =========================================================
+    # __DP_DRAW_TEXT(txt:0, x:1, y:2, scale:3, font:4, centre:5, r:6, g:7, b:8)
+    # =========================================================
+    s.func("__DP_DRAW_TEXT", params=9, num_locals=0)
+    s.load_local(4); s.native("SET_TEXT_FONT", 1, 0)
+    s.load_local(3); s.load_local(3); s.native("SET_TEXT_SCALE", 2, 0)
+    s.load_local(6); s.load_local(7); s.load_local(8); s.push_int(255)
+    s.native("SET_TEXT_COLOUR", 4, 0)
+    s.load_local(5); s.native("SET_TEXT_CENTRE", 1, 0)
+    s.push_float(0.03); s.push_float(0.285); s.native("SET_TEXT_WRAP", 2, 0)
+    s.push_str("STRING"); s.native("BEGIN_TEXT_COMMAND_DISPLAY_TEXT", 1, 0)
+    s.load_local(0); s.native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", 1, 0)
+    s.load_local(1); s.load_local(2); s.push_int(0)
+    s.native("END_TEXT_COMMAND_DISPLAY_TEXT", 3, 0)
+    s.ret(9, 0)
+
+    # =========================================================
+    # __DP_DRAW_ROW(idx:0, txt:1) -> draws 1 LSPDFR menu row (selected = white bg / black txt)
+    # locals: 4 = y_center
+    # =========================================================
+    s.func("__DP_DRAW_ROW", params=2, num_locals=1)
+    # y = 0.168 + idx * 0.034
+    s.load_local(0); s.i2f(); s.push_float(0.034); s.fmul()
+    s.push_float(0.168); s.fadd(); s.store_local(4)
+    lbl_not_sel = s.new_label("dpr_ns")
+    lbl_row_end = s.new_label("dpr_end")
+    s.load_local(0); s.load_static(S_MENU_SEL); s.ieq_jz(lbl_not_sel)
+    # Selected row: white rectangle + black text
+    s.push_float(0.155); s.load_local(4); s.push_float(0.25); s.push_float(0.034)
+    s.push_int(245); s.push_int(245); s.push_int(245); s.push_int(245); s.push_int(0)
+    s.native("DRAW_RECT", 9, 0)
+    s.load_local(1); s.push_float(0.038); s.load_local(4); s.push_float(0.013); s.fsub()
+    s.push_float(0.35); s.push_int(0); s.push_int(0)
+    s.push_int(10); s.push_int(10); s.push_int(10)
+    s.call("__DP_DRAW_TEXT")
+    s.j(lbl_row_end)
+    s.label(lbl_not_sel)
+    # Normal row: translucent black rectangle + white text
+    s.push_float(0.155); s.load_local(4); s.push_float(0.25); s.push_float(0.034)
+    s.push_int(10); s.push_int(10); s.push_int(10); s.push_int(205); s.push_int(0)
+    s.native("DRAW_RECT", 9, 0)
+    s.load_local(1); s.push_float(0.038); s.load_local(4); s.push_float(0.013); s.fsub()
+    s.push_float(0.35); s.push_int(0); s.push_int(0)
+    s.push_int(245); s.push_int(245); s.push_int(245)
+    s.call("__DP_DRAW_TEXT")
+    s.label(lbl_row_end)
+    s.ret(2, 0)
+
+    # =========================================================
+    # __DP_EQUIP_EUP(preset_idx: local 0) -> applies real EUP uniform from Police Locker
+    # locals: 3 = ped
+    # =========================================================
+    s.func("__DP_EQUIP_EUP", params=1, num_locals=1)
+    lbl_dpe_fail = s.new_label("dpe_fail")
+    s.push_hash("mp_m_freemode_01"); s.call("__LOAD_MODEL"); s.jz(lbl_dpe_fail)
+    s.native("PLAYER_ID", 0, 1); s.push_hash("mp_m_freemode_01"); s.native("SET_PLAYER_MODEL", 2, 0)
+    s.push_int(0); s.native("WAIT", 1, 0)
+    s.push_hash("mp_m_freemode_01"); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.native("PLAYER_PED_ID", 0, 1); s.store_local(3)
+    s.load_local(3); s.native("SET_PED_DEFAULT_COMPONENT_VARIATION", 1, 0)
+    s.load_local(3); s.push_int(0); s.push_int(0); s.push_int(0); s.push_int(0)
+    s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
+    s.load_local(3); s.push_int(2); s.push_int(2); s.push_int(0); s.push_int(0)
+    s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
+    s.load_local(3); s.push_int(0); s.native("CLEAR_PED_PROP", 2, 0)
+    s.load_local(3); s.push_int(1); s.native("CLEAR_PED_PROP", 2, 0)
+    dpe_lbls = [s.new_label(f"dpe_{i}") for i in range(len(DP_EUP_PRESETS))]
+    dpe_done = s.new_label("dpe_done")
+    s.load_local(0); s.switch([(i, dpe_lbls[i]) for i in range(len(DP_EUP_PRESETS))])
+    s.j(dpe_lbls[0])
+    for i, (lbl, comps, props) in enumerate(DP_EUP_PRESETS):
+        s.label(dpe_lbls[i])
+        for cid, drw, tex in comps:
+            s.load_local(3); s.push_int(cid); s.push_int(drw); s.push_int(tex); s.push_int(0)
+            s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
+        for pid, drw, tex in props:
+            s.load_local(3); s.push_int(pid); s.push_int(drw); s.push_int(tex); s.push_int(1)
+            s.native("SET_PED_PROP_INDEX", 5, 0)
+        emit_notify_str(s, f"~b~Vestiario DP:~w~ {lbl} equipada!")
+        s.j(dpe_done)
+    s.label(dpe_done)
+    s.call("__EQUIP_POLICE_KIT")
+    s.ret(1, 0)
+    s.label(lbl_dpe_fail)
+    s.native("PLAYER_ID", 0, 1); s.push_hash("s_m_y_cop_01"); s.call("__LOAD_MODEL"); s.drop()
+    s.native("PLAYER_ID", 0, 1); s.push_hash("s_m_y_cop_01"); s.native("SET_PLAYER_MODEL", 2, 0)
+    s.push_int(0); s.native("WAIT", 1, 0)
+    s.call("__EQUIP_POLICE_KIT")
+    s.ret(1, 0)
+
+    # =========================================================
+    # __DP_SPAWN_GARAGE_VEH(veh_idx: local 0) -> spawns chosen police vehicle safely outside DP
+    # locals: 3 = hash, 4..6 = pos, 7 = veh
+    # =========================================================
+    s.func("__DP_SPAWN_GARAGE_VEH", params=1, num_locals=5)
+    lbl_gv_end = s.new_label("gv_end")
+    gv_lbls = [s.new_label(f"gv_{i}") for i in range(len(DP_GARAGE_VEHS))]
+    gv_go = s.new_label("gv_go")
+    s.load_local(0); s.switch([(i, gv_lbls[i]) for i in range(len(DP_GARAGE_VEHS))])
+    s.j(gv_lbls[0])
+    for i, (vname, vmodel) in enumerate(DP_GARAGE_VEHS):
+        s.label(gv_lbls[i])
+        s.push_hash(vmodel); s.store_local(3)
+        s.j(gv_go)
+    s.label(gv_go)
+    s.load_local(3); s.call("__LOAD_MODEL"); s.jz(lbl_gv_end)
+    # Spawn cleanly at Mission Row front curb (408.0, -980.0, 29.3) if near DP, else 6m ahead
+    s.native("PLAYER_PED_ID", 0, 1); s.push_float(0.0); s.push_float(6.0); s.push_float(0.5)
+    s.native("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", 4, 3); s.store_vec3_local(4)
+    s.load_local(3); s.load_vec3_local(4)
+    s.native("PLAYER_PED_ID", 0, 1); s.native("GET_ENTITY_HEADING", 1, 1)
+    s.push_int(1); s.push_int(1); s.push_int(0)
+    s.native("CREATE_VEHICLE", 8, 1); s.store_local(7)
+    lbl_gv_rel = s.new_label("gv_rel")
+    s.load_local(7); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(lbl_gv_rel)
+    s.load_local(7); s.push_float(5.0); s.native("SET_VEHICLE_ON_GROUND_PROPERLY", 2, 1); s.drop()
+    s.load_local(7); s.push_float(0.0); s.native("SET_VEHICLE_DIRT_LEVEL", 2, 0)
+    s.load_local(7); s.push_int(1); s.push_int(1); s.push_int(0); s.native("SET_VEHICLE_ENGINE_ON", 4, 0)
+    emit_notify_str(s, "~g~Garagem DP:~w~ Viatura liberada na sua frente!")
+    s.addr_local(7); s.native("SET_VEHICLE_AS_NO_LONGER_NEEDED", 1, 0)
+    s.label(lbl_gv_rel)
+    s.load_local(3); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.label(lbl_gv_end)
+    s.ret(1, 0)
+
+    # =========================================================
+    # __TICK_STATION_MENU() -> Mission Row DP marker + native LSPDFR 0.4 menu
+    # locals: 2..4 = player pos, 5 = dist1, 6 = dist2, 7 = max_items, 8 = now, 9 = footer_y
+    # =========================================================
+    s.func("__TICK_STATION_MENU", params=0, num_locals=8)
+    lbl_sm_end = s.new_label("sm_end")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(1)
+    s.native("GET_ENTITY_COORDS", 2, 3); s.store_vec3_local(2)
+
+    # Distances to DP Central entrance (428.0, -981.0, 30.7) and inside lobby/locker (441.2, -981.9, 30.7)
+    s.load_vec3_local(2); s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7)
+    s.native("VDIST", 6, 1); s.store_local(5)
+    s.load_vec3_local(2); s.push_float(441.2); s.push_float(-981.9); s.push_float(30.7)
+    s.native("VDIST", 6, 1); s.store_local(6)
+
+    # Draw bright blue cylinder markers when within 50m
+    for dloc, mx, my, mz in [(5, 428.0, -981.0, 29.7), (6, 441.2, -981.9, 29.7)]:
+        l_nom = s.new_label("dp_nom")
+        s.load_local(dloc); s.push_float(50.0); s.flt(); s.jz(l_nom)
+        s.push_int(1)
+        s.push_float(mx); s.push_float(my); s.push_float(mz)
+        s.push_float(0.0); s.push_float(0.0); s.push_float(0.0)
+        s.push_float(0.0); s.push_float(0.0); s.push_float(0.0)
+        s.push_float(1.6); s.push_float(1.6); s.push_float(0.9)
+        s.push_int(36); s.push_int(120); s.push_int(235); s.push_int(175)
+        s.push_int(0); s.push_int(0); s.push_int(2); s.push_int(0)
+        s.push_int(0); s.push_int(0); s.push_int(0)
+        s.native("DRAW_MARKER", 24, 0)
+        s.label(l_nom)
+
+    # Check if menu is currently open
+    lbl_is_open = s.new_label("sm_is_open")
+    s.load_static(S_MENU_OPEN); s.push_int(0); s.ieq_jz(lbl_is_open)
+
+    # Menu closed: check if player is within 3.8m of either marker
+    s.load_local(5); s.push_float(3.8); s.flt()
+    s.load_local(6); s.push_float(3.8); s.flt(); s.ior()
+    s.jz(lbl_sm_end)
+    s.push_str("STRING"); s.native("BEGIN_TEXT_COMMAND_DISPLAY_HELP", 1, 0)
+    s.push_str("Pressione ~INPUT_CONTEXT~ (E) para abrir o Menu da Delegacia (LSPDFR BR)")
+    s.native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", 1, 0)
+    s.push_int(0); s.push_int(0); s.push_int(1); s.push_int(-1)
+    s.native("END_TEXT_COMMAND_DISPLAY_HELP", 4, 0)
+    # Open menu on E (51)
+    s.push_int(0); s.push_int(51); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+    s.jz(lbl_sm_end)
+    s.push_int(1); s.store_static(S_MENU_OPEN)
+    s.push_int(0); s.store_static(S_MENU_PAGE)
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    s.native("GET_GAME_TIMER", 0, 1); s.store_static(S_MENU_NAV_T)
+    s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    s.j(lbl_sm_end)
+
+    # --- MENU OPEN: disable movement/combat controls, draw LSPDFR 0.4 box, handle nav ---
+    s.label(lbl_is_open)
+    for c_dis in (24, 25, 30, 31, 32, 33, 34, 35, 37, 44, 45, 51, 140, 141, 142, 172, 173, 176, 177):
+        s.push_int(0); s.push_int(c_dis); s.push_int(1)
+        s.native("DISABLE_CONTROL_ACTION", 3, 0)
+
+    # 1. Blue LSPDFR 0.4 Banner (x=0.155, y=0.088, w=0.25, h=0.088)
+    s.push_float(0.155); s.push_float(0.088); s.push_float(0.25); s.push_float(0.088)
+    s.push_int(36); s.push_int(115); s.push_int(205); s.push_int(240); s.push_int(0)
+    s.native("DRAW_RECT", 9, 0)
+    s.push_str("LSPDFR BR 0.4"); s.push_float(0.155); s.push_float(0.056)
+    s.push_float(0.92); s.push_int(1); s.push_int(1)
+    s.push_int(255); s.push_int(255); s.push_int(255)
+    s.call("__DP_DRAW_TEXT")
+
+    # 2. Black Subtitle Bar (y=0.146, h=0.030)
+    s.push_float(0.155); s.push_float(0.146); s.push_float(0.25); s.push_float(0.030)
+    s.push_int(0); s.push_int(0); s.push_int(0); s.push_int(240); s.push_int(0)
+    s.native("DRAW_RECT", 9, 0)
+
+    # Draw Page-specific subtitle + rows + compute max_items (local 7)
+    p_lbls = [s.new_label("dpp_0"), s.new_label("dpp_1"), s.new_label("dpp_2")]
+    p_after_draw = s.new_label("dpp_after")
+    s.load_static(S_MENU_PAGE); s.switch([(0, p_lbls[0]), (1, p_lbls[1]), (2, p_lbls[2])])
+    s.j(p_lbls[0])
+
+    # PAGE 0: Main Station Menu (Off-Duty vs On-Duty)
+    s.label(p_lbls[0])
+    s.push_str("DELEGACIA POLICIA MILITAR"); s.push_float(0.038); s.push_float(0.135)
+    s.push_float(0.32); s.push_int(0); s.push_int(0)
+    s.push_int(255); s.push_int(255); s.push_int(255)
+    s.call("__DP_DRAW_TEXT")
+    lbl_p0_on = s.new_label("p0_on")
+    s.load_static(S_ON_DUTY); s.push_int(0); s.ieq_jz(lbl_p0_on)
+    # Off-Duty (1 item - exact match to Print 1!)
+    s.push_int(0); s.push_str("Entrar em Servico"); s.call("__DP_DRAW_ROW")
+    s.push_int(1); s.store_local(7)
+    s.j(p_after_draw)
+    s.label(lbl_p0_on)
+    # On-Duty (4 items - exact match to Print 2!)
+    for idx, txt in [
+        (0, "Vestiario Policial"),
+        (1, "Garagem Policial"),
+        (2, "Iniciar Ocorrencia COPOM"),
+        (3, "Sair de Servico"),
+    ]:
+        s.push_int(idx); s.push_str(txt); s.call("__DP_DRAW_ROW")
+    s.push_int(4); s.store_local(7)
+    s.j(p_after_draw)
+
+    # PAGE 1: Vestiario Policial (8 items)
+    s.label(p_lbls[1])
+    s.push_str("VESTIARIO POLICIAL (FARDAS BR)"); s.push_float(0.038); s.push_float(0.135)
+    s.push_float(0.32); s.push_int(0); s.push_int(0)
+    s.push_int(255); s.push_int(255); s.push_int(255)
+    s.call("__DP_DRAW_TEXT")
+    for idx, (lbl, _, _) in enumerate(DP_EUP_PRESETS):
+        s.push_int(idx); s.push_str(lbl); s.call("__DP_DRAW_ROW")
+    s.push_int(6); s.push_str("Policial PM Classico"); s.call("__DP_DRAW_ROW")
+    s.push_int(7); s.push_str("Equipar Armamento + Colete"); s.call("__DP_DRAW_ROW")
+    s.push_int(8); s.store_local(7)
+    s.j(p_after_draw)
+
+    # PAGE 2: Garagem Policial (9 items)
+    s.label(p_lbls[2])
+    s.push_str("GARAGEM DE VIATURAS BR"); s.push_float(0.038); s.push_float(0.135)
+    s.push_float(0.32); s.push_int(0); s.push_int(0)
+    s.push_int(255); s.push_int(255); s.push_int(255)
+    s.call("__DP_DRAW_TEXT")
+    for idx, (vname, _) in enumerate(DP_GARAGE_VEHS):
+        s.push_int(idx); s.push_str(vname); s.call("__DP_DRAW_ROW")
+    s.push_int(len(DP_GARAGE_VEHS)); s.store_local(7)
+
+    # 3. Footer Description Bar
+    s.label(p_after_draw)
+    # footer_y = 0.168 + max_items * 0.034 + 0.010
+    s.load_local(7); s.i2f(); s.push_float(0.034); s.fmul()
+    s.push_float(0.178); s.fadd(); s.store_local(9)
+    s.push_float(0.155); s.load_local(9); s.push_float(0.25); s.push_float(0.048)
+    s.push_int(0); s.push_int(0); s.push_int(0); s.push_int(225); s.push_int(0)
+    s.native("DRAW_RECT", 9, 0)
+    s.push_str("W/S ou Setas: Mover  |  E: Confirmar  |  X: Voltar")
+    s.push_float(0.038); s.load_local(9); s.push_float(0.014); s.fsub()
+    s.push_float(0.27); s.push_int(0); s.push_int(0)
+    s.push_int(215); s.push_int(215); s.push_int(215)
+    s.call("__DP_DRAW_TEXT")
+
+    # 4. Navigation Input (Up: 172 or 32, Down: 173 or 33, with 180ms debounce)
+    s.native("GET_GAME_TIMER", 0, 1); s.store_local(8)
+    lbl_no_nav = s.new_label("dp_nonav")
+    s.load_local(8); s.load_static(S_MENU_NAV_T); s.isub(); s.push_int(170); s.ige_jz(lbl_no_nav)
+    # UP?
+    lbl_chk_dn = s.new_label("dp_chkdn")
+    s.push_int(0); s.push_int(172); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+    s.push_int(0); s.push_int(32); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1); s.ior()
+    s.jz(lbl_chk_dn)
+    s.load_static(S_MENU_SEL); s.push_int(1); s.isub(); s.store_static(S_MENU_SEL)
+    l_wrap_hi = s.new_label("dp_whi")
+    s.load_static(S_MENU_SEL); s.push_int(0); s.ilt_jz(l_wrap_hi)
+    s.load_local(7); s.push_int(1); s.isub(); s.store_static(S_MENU_SEL)
+    s.label(l_wrap_hi)
+    s.load_local(8); s.store_static(S_MENU_NAV_T)
+    s.push_str("NAV_UP_DOWN"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    s.j(lbl_no_nav)
+    # DOWN?
+    s.label(lbl_chk_dn)
+    s.push_int(0); s.push_int(173); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+    s.push_int(0); s.push_int(33); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1); s.ior()
+    s.jz(lbl_no_nav)
+    s.load_static(S_MENU_SEL); s.push_int(1); s.iadd(); s.store_static(S_MENU_SEL)
+    l_wrap_lo = s.new_label("dp_wlo")
+    s.load_static(S_MENU_SEL); s.load_local(7); s.ige_jz(l_wrap_lo)
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    s.label(l_wrap_lo)
+    s.load_local(8); s.store_static(S_MENU_NAV_T)
+    s.push_str("NAV_UP_DOWN"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    s.label(lbl_no_nav)
+
+    # 5. BACK / CLOSE Input (177 = Cancel/X or 194 = Backspace/B)
+    lbl_no_back = s.new_label("dp_noback")
+    s.push_int(0); s.push_int(177); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+    s.push_int(0); s.push_int(194); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1); s.ior()
+    s.jz(lbl_no_back)
+    s.push_str("BACK"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    l_close_it = s.new_label("dp_close")
+    s.load_static(S_MENU_PAGE); s.push_int(0); s.igt_jz(l_close_it)
+    s.push_int(0); s.store_static(S_MENU_PAGE)
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    s.j(lbl_sm_end)
+    s.label(l_close_it)
+    s.push_int(0); s.store_static(S_MENU_OPEN)
+    s.j(lbl_sm_end)
+    s.label(lbl_no_back)
+
+    # 6. CONFIRM Input (51 = E or 176 = Accept/A)
+    s.push_int(0); s.push_int(51); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+    s.push_int(0); s.push_int(176); s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1); s.ior()
+    s.jz(lbl_sm_end)
+    s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+
+    # Dispatch selection by page
+    ap_lbls = [s.new_label("dpa_0"), s.new_label("dpa_1"), s.new_label("dpa_2")]
+    s.load_static(S_MENU_PAGE); s.switch([(0, ap_lbls[0]), (1, ap_lbls[1]), (2, ap_lbls[2])])
+    s.j(lbl_sm_end)
+
+    # Action Page 0
+    s.label(ap_lbls[0])
+    l_a0_on = s.new_label("dpa0_on")
+    s.load_static(S_ON_DUTY); s.push_int(0); s.ieq_jz(l_a0_on)
+    # Off-Duty -> Go On Duty!
+    s.push_int(1); s.store_static(S_ON_DUTY)
+    s.push_int(0); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
+    s.native("PLAYER_ID", 0, 1); s.native("CLEAR_PLAYER_WANTED_LEVEL", 1, 0)
+    s.native("PLAYER_ID", 0, 1); s.push_int(1); s.native("SET_POLICE_IGNORE_PLAYER", 2, 0)
+    s.push_int(0); s.call("__DP_EQUIP_EUP")
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    emit_notify_str(s, "~b~DELEGACIA PMESP:~w~ Voce entrou em servico! Acesse Vestiario ou Garagem.")
+    s.j(lbl_sm_end)
+
+    s.label(l_a0_on)
+    a0_i = [s.new_label(f"dpa0_i{k}") for k in range(4)]
+    s.load_static(S_MENU_SEL); s.switch([(k, a0_i[k]) for k in range(4)])
+    s.j(lbl_sm_end)
+    # 0 -> Open Vestiario
+    s.label(a0_i[0])
+    s.push_int(1); s.store_static(S_MENU_PAGE); s.push_int(0); s.store_static(S_MENU_SEL)
+    s.j(lbl_sm_end)
+    # 1 -> Open Garagem
+    s.label(a0_i[1])
+    s.push_int(2); s.store_static(S_MENU_PAGE); s.push_int(0); s.store_static(S_MENU_SEL)
+    s.j(lbl_sm_end)
+    # 2 -> Start Random Callout
+    s.label(a0_i[2])
+    s.push_int(0); s.store_static(S_MENU_OPEN)
+    s.push_int(1); s.push_int(6); s.native("GET_RANDOM_INT_IN_RANGE", 2, 1)
+    s.call("__START_CALLOUT")
+    s.j(lbl_sm_end)
+    # 3 -> Go Off Duty
+    s.label(a0_i[3])
+    s.push_int(15); s.call("__HANDLE_CMD")
+    s.push_hash("player_zero"); s.call("__LOAD_MODEL"); s.drop()
+    s.native("PLAYER_ID", 0, 1); s.push_hash("player_zero"); s.native("SET_PLAYER_MODEL", 2, 0)
+    s.push_int(0); s.native("WAIT", 1, 0)
+    s.push_hash("player_zero"); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.push_int(0); s.store_static(S_MENU_SEL)
+    s.j(lbl_sm_end)
+
+    # Action Page 1 (Vestiario)
+    s.label(ap_lbls[1])
+    l_p1_kit = s.new_label("dpa1_kit")
+    l_p1_cop = s.new_label("dpa1_cop")
+    s.load_static(S_MENU_SEL); s.push_int(7); s.ieq_jz(l_p1_kit)
+    s.call("__EQUIP_POLICE_KIT")
+    emit_notify_str(s, "~b~Vestiario DP:~w~ Armamento PM + Colete equipados!")
+    s.j(lbl_sm_end)
+    s.label(l_p1_kit)
+    s.load_static(S_MENU_SEL); s.push_int(6); s.ieq_jz(l_p1_cop)
+    s.push_hash("s_m_y_cop_01"); s.call("__LOAD_MODEL"); s.drop()
+    s.native("PLAYER_ID", 0, 1); s.push_hash("s_m_y_cop_01"); s.native("SET_PLAYER_MODEL", 2, 0)
+    s.push_int(0); s.native("WAIT", 1, 0)
+    s.native("PLAYER_PED_ID", 0, 1); s.native("SET_PED_DEFAULT_COMPONENT_VARIATION", 1, 0)
+    s.push_hash("s_m_y_cop_01"); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.call("__EQUIP_POLICE_KIT")
+    emit_notify_str(s, "~b~Vestiario DP:~w~ Policial PM Classico equipado!")
+    s.j(lbl_sm_end)
+    s.label(l_p1_cop)
+    s.load_static(S_MENU_SEL); s.call("__DP_EQUIP_EUP")
+    s.j(lbl_sm_end)
+
+    # Action Page 2 (Garagem)
+    s.label(ap_lbls[2])
+    s.push_int(0); s.store_static(S_MENU_OPEN)
+    s.load_static(S_MENU_SEL); s.call("__DP_SPAWN_GARAGE_VEH")
+
+    s.label(lbl_sm_end)
+    s.ret(0, 0)
 
     return s.build_rsc7(verify=True)
 
