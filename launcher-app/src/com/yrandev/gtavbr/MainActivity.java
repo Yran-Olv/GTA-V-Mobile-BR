@@ -44,8 +44,8 @@ public class MainActivity extends Activity {
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
-        "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/base/gtav_base.tar.part_";
-    private static final int BASE_PARTS_COUNT = 9; // part_00 .. part_08 (~12 GB)
+        "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/lite/gtav_lite.tar.part_";
+    private static final int BASE_PARTS_COUNT = 7; // part_00 .. part_06 (~9.9 GB Lite Mods Edition)
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -88,6 +88,9 @@ public class MainActivity extends Activity {
         new File(installDir, "mods").mkdirs();
         new File(installDir, "base").mkdirs();
         log("onCreate: defaultDir=" + defaultDir.getAbsolutePath() + " installDir=" + installDir);
+        if (new File(defaultDir, "game_data/data").exists()) {
+            ensureSave100Installed(defaultDir, false);
+        }
 
         loadDefaultMods();
         buildRootUI();
@@ -108,19 +111,19 @@ public class MainActivity extends Activity {
         ));
         modItems.add(new ModItem(
             "policia-br-viaturas",
-            "Policia BR: 20 Viaturas Brasileiras",
-            "v1.0.0",
-            "552.6 MB",
-            "DLC nativo com 20 viaturas (PMESP, ROTA, BAEP, ROCAM, PRF, Aguia, SAMU, Bombeiros).",
+            "Policia BR: 20 Viaturas Brasileiras (Otimizado)",
+            "v1.1.0",
+            "308.9 MB",
+            "DLC otimizado (-246 MB) com 20 viaturas (PMESP, ROTA, BAEP, ROCAM, PRF, Aguia, SAMU, Bombeiros).",
             "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/Mod_Policia_BR_GTAV_Android.zip",
             "Mod_Policia_BR_GTAV_Android.zip"
         ));
         modItems.add(new ModItem(
             "policia-br-script",
             "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-            "v1.0.0",
+            "v1.3.0",
             "0.3 MB",
-            "Script nativo com ocorrencias COPOM, abordagem, reforco PM e botao PM na tela.",
+            "Script nativo no Celular -> Cheats com ocorrencias COPOM, viaturas seguras, fardas EUP corrigidas e reforco PM.",
             "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf",
             "script_wasm_policia.rpf"
         ));
@@ -184,7 +187,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.34-br");
+        badge.setText("Yran_Dev • v1.0.35-br");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -223,7 +226,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.34-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.35-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -331,7 +334,7 @@ public class MainActivity extends Activity {
         hero.setPadding(dp(22), dp(22), dp(22), dp(22));
 
         TextView tag = new TextView(this);
-        tag.setText("EDICAO SANDBOX & MODS • 100% PT-BR");
+        tag.setText("EDICAO LITE MODS (~9.9 GB) • PT-BR • SAVE 100%");
         tag.setTextColor(Color.parseColor("#34D399"));
         tag.setTextSize(11);
         tag.setTypeface(null, Typeface.BOLD);
@@ -346,7 +349,7 @@ public class MainActivity extends Activity {
         hero.addView(title);
 
         TextView desc = new TextView(this);
-        desc.setText("Explore Los Santos com legendas em portugues, viaturas brasileiras (PMESP, ROTA, PRF) e sistema de patrulha sem trava de re-download.");
+        desc.setText("Versao Lite otimizada para mods (-2 GB sem missoes/cutscenes), iniciando direto no Save 100% com legendas PT-BR, viaturas BR e modo Policia.");
         desc.setTextColor(Color.parseColor("#D1D5DB"));
         desc.setTextSize(13);
         hero.addView(desc);
@@ -441,7 +444,7 @@ public class MainActivity extends Activity {
     private boolean areAllBasePartsDownloaded() {
         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
             String suffix = String.format(java.util.Locale.US, "%02d", i);
-            File f = new File(installDir, "base/gtav_base.tar.part_" + suffix);
+            File f = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
             if (!f.exists() || f.length() < 1024 * 1024) return false;
         }
         return true;
@@ -451,29 +454,103 @@ public class MainActivity extends Activity {
         long total = 0;
         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
             String suffix = String.format(java.util.Locale.US, "%02d", i);
-            File f = new File(installDir, "base/gtav_base.tar.part_" + suffix);
+            File f = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
             if (f.exists()) total += f.length();
         }
         return total / (1024 * 1024);
     }
 
-    private String findActiveSaveName(File filesRoot) {
-        File profiles = new File(filesRoot, "saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
-        File[] dirs = profiles.listFiles();
-        if (dirs != null) {
-            for (File d : dirs) {
-                if (!d.isDirectory()) continue;
-                File[] files = d.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f.getName().startsWith("SGTA5") && f.length() > 0) {
-                            return "Save ativo: " + f.getName() + " (" + (f.length() / 1024) + " KB)";
-                        }
-                    }
+    private List<File> getSaveTargetDirs(File filesRoot) {
+        List<File> dirs = new ArrayList<>();
+        File ext = getExternalFilesDir(null);
+        File intl = getFilesDir();
+        List<File> roots = new ArrayList<>();
+        if (ext != null) {
+            roots.add(new File(ext, "game_data"));
+            roots.add(ext);
+        }
+        if (intl != null) {
+            roots.add(new File(intl, "game_data"));
+            roots.add(intl);
+        }
+        if (roots.isEmpty() && filesRoot != null) {
+            roots.add(new File(filesRoot, "game_data"));
+            roots.add(filesRoot);
+        }
+        String[] profileIds = {"0F74F4C4", "DEFAULT", "DFE4B567"};
+        for (File r : roots) {
+            File base = new File(r, "saves/userdata/Documents/Rockstar Games/GTA V");
+            dirs.add(base);
+            dirs.add(new File(base, "Default"));
+            File profRoot = new File(base, "Profiles");
+            for (String pid : profileIds) {
+                dirs.add(new File(profRoot, pid));
+            }
+            File[] existing = profRoot.listFiles();
+            if (existing != null) {
+                for (File d : existing) {
+                    if (d.isDirectory()) dirs.add(d);
                 }
             }
         }
-        return "Nenhum save importado";
+        return dirs;
+    }
+
+    private void ensureSave100Installed(File filesRoot, boolean force) {
+        try {
+            List<File> targets = getSaveTargetDirs(filesRoot);
+            if (!force) {
+                File primaryBase = new File(filesRoot, "game_data/saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
+                File p1 = new File(primaryBase, "0F74F4C4/SGTA50015");
+                File p2 = new File(primaryBase, "DFE4B567/SGTA50015");
+                File p3 = new File(primaryBase, "DEFAULT/SGTA50015");
+                if (p1.exists() && p1.length() > 100000
+                        && p2.exists() && p2.length() > 100000
+                        && p3.exists() && p3.length() > 100000) {
+                    return;
+                }
+            }
+            byte[] saveBytes;
+            try (InputStream is = getAssets().open("save100.bin");
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+                saveBytes = bos.toByteArray();
+            }
+            if (saveBytes.length < 10000) return;
+            String[] slotNames = {"SGTA50000", "SGTA50000.bak", "SGTA50015", "SGTA50015.bak"};
+            int written = 0;
+            for (File dir : targets) {
+                dir.mkdirs();
+                for (String slot : slotNames) {
+                    File out = new File(dir, slot);
+                    if (force || !out.exists() || out.length() < 10000) {
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            fos.write(saveBytes);
+                        }
+                        written++;
+                    }
+                }
+            }
+            log("ensureSave100Installed(force=" + force + "): gravados " + written + " slots (" + saveBytes.length + " bytes)");
+        } catch (Exception e) {
+            log("ensureSave100Installed ERRO: " + e.getMessage());
+        }
+    }
+
+    private String findActiveSaveName(File filesRoot) {
+        List<File> dirs = getSaveTargetDirs(filesRoot);
+        String[] checkNames = {"SGTA50015", "SGTA50000", "SGTA50001"};
+        for (File d : dirs) {
+            for (String sn : checkNames) {
+                File f = new File(d, sn);
+                if (f.exists() && f.length() > 10000) {
+                    return "Save 100% ativo (" + f.getName() + " • " + (f.length() / 1024) + " KB)";
+                }
+            }
+        }
+        return "Save 100% sera instalado ao iniciar";
     }
 
     private void refreshStatusCards() {
@@ -485,11 +562,11 @@ public class MainActivity extends Activity {
         if (gameStatusValue != null) {
             String saveInfo = findActiveSaveName(filesRoot);
             if (extracted) {
-                gameStatusValue.setText("Jogo completo instalado e pronto!\n" + saveInfo);
+                gameStatusValue.setText("GTA V Lite Mods pronto!\n" + saveInfo);
             } else if (baseOk) {
-                gameStatusValue.setText("Base baixada (" + getTotalBaseSizeMb() + " MB)\nToque em JOGAR para extrair e iniciar");
+                gameStatusValue.setText("Edicao Lite baixada (" + getTotalBaseSizeMb() + " MB)\nToque em JOGAR para extrair e iniciar");
             } else {
-                gameStatusValue.setText("Jogo base nao baixado (~12.1 GB)\nToque em BAIXAR JOGO abaixo");
+                gameStatusValue.setText("Edicao Lite Mods nao baixada (~9.9 GB)\nPT-BR + Save 100% inclusos • Toque em BAIXAR JOGO");
             }
         }
         int installedMods = 0;
@@ -543,7 +620,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.34-br)")
+            .setTitle("Logs da Launcher (v1.0.35-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -564,7 +641,7 @@ public class MainActivity extends Activity {
                 progressBar.setVisibility(View.VISIBLE);
                 progressBar.setIndeterminate(true);
                 progressLabel.setVisibility(View.VISIBLE);
-                progressLabel.setText("Extraindo arquivos do jogo (12 GB, aguarde)...");
+                progressLabel.setText("Extraindo GTA V Lite Mods (~9.9 GB, aguarde)...");
                 btnMainAction.setEnabled(false);
                 final File destRoot = filesRoot;
                 executor.execute(() -> {
@@ -574,7 +651,7 @@ public class MainActivity extends Activity {
                         log("extractAllBaseParts: concluido! Limpando partes .tar...");
                         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
                             String suffix = String.format(java.util.Locale.US, "%02d", i);
-                            new File(installDir, "base/gtav_base.tar.part_" + suffix).delete();
+                            new File(installDir, "base/gtav_lite.tar.part_" + suffix).delete();
                         }
                         mainHandler.post(() -> {
                             isDownloading = false;
@@ -662,6 +739,7 @@ public class MainActivity extends Activity {
             File filesRoot = getExternalFilesDir(null);
             if (filesRoot == null) filesRoot = getFilesDir();
             ensureConfigJson(filesRoot);
+            ensureSave100Installed(filesRoot, false);
             patchSubtitleFrontendXml(filesRoot);
             ensureDlcListAndManifest(filesRoot);
             log("startGameActivity: carregando dev.muguet.GameActivity...");
@@ -681,7 +759,7 @@ public class MainActivity extends Activity {
         java.util.Vector<InputStream> streams = new java.util.Vector<>();
         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
             String suffix = String.format(java.util.Locale.US, "%02d", i);
-            File part = new File(installDir, "base/gtav_base.tar.part_" + suffix);
+            File part = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
             streams.add(new BufferedInputStream(new java.io.FileInputStream(part)));
         }
         java.io.SequenceInputStream sis = new java.io.SequenceInputStream(streams.elements());
@@ -912,6 +990,17 @@ public class MainActivity extends Activity {
         engRow.addView(saveImportBtn);
         engRow.addView(spacer(dp(8)));
 
+        Button save100Btn = createActionButton("RESTAURAR SAVE 100%", "#7C3AED", "#FFFFFF");
+        save100Btn.setOnClickListener(v -> {
+            File fr = getExternalFilesDir(null);
+            if (fr == null) fr = getFilesDir();
+            ensureSave100Installed(fr, true);
+            refreshStatusCards();
+            Toast.makeText(this, "Save 100% restaurado em todos os perfis! Inicie o jogo.", Toast.LENGTH_LONG).show();
+        });
+        engRow.addView(save100Btn);
+        engRow.addView(spacer(dp(8)));
+
         Button autoBtn = createActionButton("★ CONFIG. RECOMENDADA (AUTO)", "#10B981", "#0A0D12");
         autoBtn.setOnClickListener(v -> applyRecommendedSettings());
         engRow.addView(autoBtn);
@@ -1104,9 +1193,9 @@ public class MainActivity extends Activity {
                 baseDir.mkdirs();
                 for (int i = 0; i < BASE_PARTS_COUNT; i++) {
                     String suffix = String.format(java.util.Locale.US, "%02d", i);
-                    File dest = new File(baseDir, "gtav_base.tar.part_" + suffix);
+                    File dest = new File(baseDir, "gtav_lite.tar.part_" + suffix);
                     if (dest.exists() && dest.length() > 1024 * 1024) continue;
-                    downloadWithProgress(BASE_URL_PREFIX + suffix, dest, "Jogo Base (" + (i + 1) + "/" + BASE_PARTS_COUNT + ")");
+                    downloadWithProgress(BASE_URL_PREFIX + suffix, dest, "GTA V Lite (" + (i + 1) + "/" + BASE_PARTS_COUNT + ")");
                 }
                 mainHandler.post(() -> {
                     isDownloading = false;
@@ -1299,22 +1388,28 @@ public class MainActivity extends Activity {
     }
 
     private void patchSubtitleFrontendXml(File filesRoot) {
-        try {
-            File f = new File(filesRoot, "game_data/data/common/data/ui/frontend.xml");
-            if (!f.exists()) return;
-            byte[] b = new byte[(int) f.length()];
-            try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
-                fis.read(b);
+        String[] paths = {"game_data/data/common/data/ui/frontend.xml", "game_data/common/data/ui/frontend.xml"};
+        for (String rel : paths) {
+            try {
+                File f = new File(filesRoot, rel);
+                if (!f.exists()) continue;
+                byte[] b = new byte[(int) f.length()];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                    fis.read(b);
+                }
+                String xml = new String(b, "ISO-8859-1");
+                String patched = xml.replace("posX=\"0.0\"      posY=\".0051\"", "posX=\"0.0\"     posY=\"-0.085\"")
+                                    .replace("sizeX=\"1.0\"     sizeY=\"0.167\"", "sizeX=\"1.40\"    sizeY=\"0.234\"");
+                byte[] outBytes = patched.getBytes("ISO-8859-1");
+                if (outBytes.length == b.length) {
+                    try (FileOutputStream fos = new FileOutputStream(f)) {
+                        fos.write(outBytes);
+                    }
+                    log("patchSubtitleFrontendXml: legenda ajustada (" + rel + ", " + outBytes.length + " bytes)");
+                }
+            } catch (Exception e) {
+                log("patchSubtitleFrontendXml ERRO (" + rel + "): " + e.getMessage());
             }
-            String xml = new String(b, "UTF-8");
-            xml = xml.replace("posX=\"0.0\"      posY=\".0051\"", "posX=\"0.0\"     posY=\"-0.085\"")
-                     .replace("sizeX=\"1.0\"     sizeY=\"0.167\"", "sizeX=\"1.40\"    sizeY=\"0.234\"");
-            try (FileOutputStream fos = new FileOutputStream(f)) {
-                fos.write(xml.getBytes("UTF-8"));
-            }
-            log("patchSubtitleFrontendXml: legenda ajustada acima do FPS!");
-        } catch (Exception e) {
-            log("patchSubtitleFrontendXml ERRO: " + e.getMessage());
         }
     }
 

@@ -126,8 +126,8 @@ EUP_PRESETS = [
      [(0, 1, 1)]),
     # 4: Policia Federal / Civil (preto tatico + distintivo)
     ("Farda BR: Policia Federal",
-     [(3, 4, 0), (4, 10, 0), (6, 10, 0), (7, 12, 5), (8, 11, 0), (9, 8, 1), (10, 0, 0), (11, 4, 0)],
-     []),
+     [(3, 0, 0), (4, 7, 2), (6, 24, 0), (7, 12, 0), (8, 12, 0), (9, 8, 1), (10, 2, 0), (11, 10, 1)],
+     [(0, 1, 0)]),
 ]
 
 PED_SKINS = [
@@ -583,6 +583,13 @@ def build_appcheats():
     s.push_hash("mp_m_freemode_01"); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
     s.native("PLAYER_PED_ID", 0, 1); s.store_local(3)
     s.load_local(3); s.native("SET_PED_DEFAULT_COMPONENT_VARIATION", 1, 0)
+    # Proper head blend so mp_m_freemode_01 face renders cleanly!
+    s.load_local(3)
+    s.push_int(0); s.push_int(0); s.push_int(0)
+    s.push_int(0); s.push_int(0); s.push_int(0)
+    s.push_float(0.5); s.push_float(0.5); s.push_float(0.0)
+    s.push_int(0)
+    s.native("SET_PED_HEAD_BLEND_DATA", 11, 0)
     # Hair & face baseline
     s.load_local(3); s.push_int(2); s.push_int(2); s.push_int(0); s.push_int(0)
     s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
