@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.45-br";
-    private static final int CURRENT_VERSION_CODE = 73;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.46-br";
+    private static final int CURRENT_VERSION_CODE = 74;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -2544,6 +2544,16 @@ public class MainActivity extends Activity {
                 continue;
             }
             if (code == 416 && rangeStart > 0) {
+                // Check if Content-Range says file is ALREADY 100% downloaded (bytes */TOTAL == rangeStart)
+                String cr = conn.getHeaderField("Content-Range");
+                if (cr != null && cr.contains("/")) {
+                    try {
+                        long fullLen = Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim());
+                        if (fullLen > 0 && rangeStart == fullLen) {
+                            return conn; // Caller sees 416 + matching length -> skips re-download!
+                        }
+                    } catch (Exception ignored) {}
+                }
                 conn.disconnect();
                 return openFollowingRedirects(urlStr, 0);
             }
@@ -2576,6 +2586,12 @@ public class MainActivity extends Activity {
 
         HttpURLConnection conn = openFollowingRedirects(urlStr, existingLen);
         int code = conn.getResponseCode();
+        if (code == 416 && existingLen > 0) {
+            // File in .tmp is ALREADY 100% complete! Just finalize without re-downloading.
+            conn.disconnect();
+            finalizeDownloadedTemp(tmp, dest);
+            return;
+        }
         boolean resumed = (code == 206 && existingLen > 0);
         long contentLen = conn.getContentLengthLong();
         long total = (contentLen > 0) ? (resumed ? existingLen + contentLen : contentLen) : -1L;
@@ -2632,6 +2648,8 @@ public class MainActivity extends Activity {
                     });
                 }
             }
+            out.flush();
+            try { out.getFD().sync(); } catch (Throwable ignored) {}
         } finally {
             conn.disconnect();
         }
@@ -2639,10 +2657,61 @@ public class MainActivity extends Activity {
             throw new Exception("Download interrompido antes do fim (" + (tmp.length() / (1024 * 1024))
                 + "/" + (total / (1024 * 1024)) + " MB)");
         }
-        if (dest.exists()) dest.delete();
-        if (!tmp.renameTo(dest)) {
-            throw new Exception("Falha ao salvar arquivo em " + dest.getAbsolutePath());
+        finalizeDownloadedTemp(tmp, dest);
+    }
+
+    /**
+     * Bulletproof rename/move for Android 11+ FUSE storage where File.renameTo()
+     * occasionally fails on 1.5 GB files right after closing FileOutputStream.
+     */
+    private void finalizeDownloadedTemp(File tmp, File dest) throws Exception {
+        if (!tmp.exists()) {
+            if (dest.exists() && dest.length() > 0) return;
+            throw new Exception("Arquivo temporario ausente: " + tmp.getName());
         }
+        long expectedLen = tmp.length();
+        // 1. Retry standard File.renameTo up to 3 times (handles brief FUSE/MediaScanner locks)
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (dest.exists()) dest.delete();
+            if (tmp.renameTo(dest)) return;
+            try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
+        }
+        // 2. Try NIO Files.move(REPLACE_EXISTING) on Android 8+
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                );
+                if (dest.exists() && dest.length() == expectedLen) return;
+            } catch (Throwable t) {
+                log("finalizeDownloadedTemp Files.move fallback: " + t.getMessage());
+            }
+        }
+        // 3. Fallback: stream-copy tmp -> dest and delete tmp
+        try {
+            if (dest.exists()) dest.delete();
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(tmp);
+                 FileOutputStream fos = new FileOutputStream(dest)) {
+                byte[] buf = new byte[131072];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                }
+                fos.flush();
+            }
+            if (dest.exists() && dest.length() == expectedLen) {
+                tmp.delete();
+                return;
+            }
+        } catch (Throwable t) {
+            long freeMb = getFreeStorageBytes(dest.getParentFile()) / (1024 * 1024);
+            throw new Exception("Erro ao salvar " + dest.getName() + " (" + t.getMessage()
+                + " • livre: " + freeMb + " MB)");
+        }
+        long freeMb = getFreeStorageBytes(dest.getParentFile()) / (1024 * 1024);
+        throw new Exception("Falha ao finalizar " + dest.getName() + " (espaco livre: " + freeMb + " MB)");
     }
 
     private void openEngineActivity(String className) {

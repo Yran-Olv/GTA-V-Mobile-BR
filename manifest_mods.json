@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.45-br",
-  "launcher_version_code": 73,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.45.apk",
-  "launcher_changelog": "Correcao do botao flutuante ★ PM e painel Abordagem & Apoio (anexado diretamente na janela do HUD acima dos controles de toque), correcao definitiva do congelamento WASM 768MB e diagnostico automatico do muguet.log na Telemetria.",
+  "launcher_version": "1.0.46-br",
+  "launcher_version_code": 74,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.46.apk",
+  "launcher_changelog": "Correcao do erro 'Falha ao salvar arquivo' a 99% no download em celulares Android 11+ (FUSE rename retry + NIO Files.move + fallback de copia + reaproveitamento de .tmp ja concluido), botao ★ PM corrigido e protecao anti-crash WASM 768MB.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
