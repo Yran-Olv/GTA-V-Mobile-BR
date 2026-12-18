@@ -108,26 +108,30 @@ TELEPORTS = [
 # Component IDs: 3=arms/torso, 4=lowr(pants), 6=feet(boots), 7=teef(belt/tie), 8=accs(shirt/gear), 9=task(vest), 10=decl(badge), 11=jbib(jacket/shirt)
 # Prop IDs: 0=p_head(hat/cap), 1=p_eyes(glasses)
 EUP_PRESETS = [
-    # 0: PMESP Radio Patrulha (cinza bandeirante + colete PMESP + boina/boné)
+    # 0: PMESP Radio Patrulha (camisa cinza + colete PMESP c/ brasao + calca cinza + quepe PMESP)
     ("Farda BR: PMESP Patrulha",
-     [(3, 0, 0), (4, 4, 0), (6, 24, 0), (7, 8, 0), (8, 10, 0), (9, 4, 0), (10, 1, 0), (11, 2, 0)],
+     [(3, 0, 0), (4, 4, 0), (6, 24, 0), (7, 8, 0), (8, 10, 0), (9, 8, 0), (10, 1, 0), (11, 2, 1)],
      [(0, 1, 0)]),
-    # 1: ROTA Tobias de Aguiar (cinza escuro + bracal/boina preta)
+    # 1: ROTA Tobias de Aguiar (gandola cinza + colete PMESP + calca preta + boina preta)
     ("Farda BR: ROTA",
-     [(3, 0, 0), (4, 4, 1), (6, 24, 0), (7, 8, 0), (8, 10, 1), (9, 4, 1), (10, 1, 1), (11, 3, 0)],
-     [(0, 2, 0)]),
-    # 2: BAEP / Forca Tatica (tatico cinza/preto + colete tatico)
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 0), (8, 10, 1), (9, 8, 0), (10, 1, 1), (11, 10, 4)],
+     [(0, 2, 1)]),
+    # 2: BAEP / Forca Tatica (gandola preta + colete tatico GOE + calca preta + capacete BAEP)
     ("Farda BR: BAEP / Forca Tatica",
-     [(3, 0, 0), (4, 7, 0), (6, 24, 0), (7, 1, 0), (8, 11, 0), (9, 7, 0), (10, 2, 0), (11, 10, 0)],
-     [(0, 3, 0)]),
-    # 3: PRF Rodoviaria (azul marinho / caqui + chapeu/bone PRF)
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 4), (10, 2, 0), (11, 10, 0)],
+     [(0, 17, 2)]),
+    # 3: PRF Rodoviaria (camisa azul marinho + colete escuro + calca azul + capacete PRF)
     ("Farda BR: PRF Rodoviaria",
-     [(3, 0, 0), (4, 7, 1), (6, 13, 0), (7, 8, 0), (8, 11, 1), (9, 8, 0), (10, 1, 2), (11, 12, 0)],
-     [(0, 1, 1)]),
-    # 4: Policia Federal / Civil (preto tatico + distintivo)
-    ("Farda BR: Policia Federal",
-     [(3, 0, 0), (4, 7, 2), (6, 24, 0), (7, 12, 0), (8, 12, 0), (9, 8, 1), (10, 2, 0), (11, 10, 1)],
-     [(0, 1, 0)]),
+     [(3, 0, 0), (4, 7, 0), (6, 24, 0), (7, 8, 0), (8, 10, 0), (9, 4, 4), (10, 1, 0), (11, 2, 3)],
+     [(0, 4, 0)]),
+    # 4: Policia Civil SP (gandola preta + colete Policia Civil c/ brasao SP + calca preta)
+    ("Farda BR: Policia Civil SP",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 0), (10, 2, 0), (11, 10, 0)],
+     [(0, 2, 1)]),
+    # 5: GARRA Tatico (gandola preta + colete GARRA c/ caveira + calca preta)
+    ("Farda BR: GARRA Tatico",
+     [(3, 1, 0), (4, 4, 1), (6, 24, 0), (7, 8, 1), (8, 11, 0), (9, 7, 1), (10, 2, 0), (11, 10, 0)],
+     [(0, 2, 1)]),
 ]
 
 PED_SKINS = [
@@ -583,14 +587,10 @@ def build_appcheats():
     s.push_hash("mp_m_freemode_01"); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
     s.native("PLAYER_PED_ID", 0, 1); s.store_local(3)
     s.load_local(3); s.native("SET_PED_DEFAULT_COMPONENT_VARIATION", 1, 0)
-    # Proper head blend so mp_m_freemode_01 face renders cleanly!
-    s.load_local(3)
-    s.push_int(0); s.push_int(0); s.push_int(0)
-    s.push_int(0); s.push_int(0); s.push_int(0)
-    s.push_float(0.5); s.push_float(0.5); s.push_float(0.0)
-    s.push_int(0)
-    s.native("SET_PED_HEAD_BLEND_DATA", 11, 0)
-    # Hair & face baseline
+    # Do NOT call SET_PED_HEAD_BLEND_DATA (libmuguet Vulkan RT head-blend compressor corrupts head/uppr/lowr!).
+    # Use clean raw head/hair textures directly (-noheadblend + -disableHeadBlendCompress in config.json).
+    s.load_local(3); s.push_int(0); s.push_int(0); s.push_int(0); s.push_int(0)
+    s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
     s.load_local(3); s.push_int(2); s.push_int(2); s.push_int(0); s.push_int(0)
     s.native("SET_PED_COMPONENT_VARIATION", 5, 0)
     # Clear old hat/glasses

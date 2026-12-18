@@ -121,9 +121,9 @@ public class MainActivity extends Activity {
         modItems.add(new ModItem(
             "policia-br-script",
             "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-            "v1.3.0",
+            "v1.3.1",
             "0.3 MB",
-            "Script nativo no Celular -> Cheats com ocorrencias COPOM, viaturas seguras, fardas EUP corrigidas e reforco PM.",
+            "Script nativo no Celular -> Cheats com 6 fardas BR reais (PMESP, ROTA, BAEP, PRF, PC, GARRA), viaturas seguras e COPOM.",
             "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf",
             "script_wasm_policia.rpf"
         ));
@@ -187,7 +187,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.35-br");
+        badge.setText("Yran_Dev • v1.0.36-br");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.35-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.36-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -620,7 +620,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.35-br)")
+            .setTitle("Logs da Launcher (v1.0.36-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -711,8 +711,9 @@ public class MainActivity extends Activity {
             if (!cfg.has("taau_enabled")) cfg.put("taau_enabled", true);
             if (!cfg.has("cas_sharpness")) cfg.put("cas_sharpness", 0.6);
             if (!cfg.has("bc_half")) cfg.put("bc_half", false);
-            if (!cfg.has("extra_args")) {
-                JSONArray args = new JSONArray();
+            JSONArray args = cfg.optJSONArray("extra_args");
+            if (args == null) {
+                args = new JSONArray();
                 args.put("-FrameQueueLimit=2");
                 args.put("-fastscriptcore");
                 args.put("-nodefrag");
@@ -723,8 +724,16 @@ public class MainActivity extends Activity {
                 args.put("-Script_all=warning");
                 args.put("-replay_all=warning");
                 args.put("-nonetwork");
-                cfg.put("extra_args", args);
             }
+            String[] requiredArgs = {"-noheadblend", "-disableHeadBlendCompress"};
+            for (String req : requiredArgs) {
+                boolean hasReq = false;
+                for (int i = 0; i < args.length(); i++) {
+                    if (req.equalsIgnoreCase(args.optString(i))) { hasReq = true; break; }
+                }
+                if (!hasReq) args.put(req);
+            }
+            cfg.put("extra_args", args);
             byte[] data = cfg.toString(2).getBytes("UTF-8");
             try (FileOutputStream fos = new FileOutputStream(extCfg)) { fos.write(data); }
             try (FileOutputStream fos = new FileOutputStream(intCfg)) { fos.write(data); }
