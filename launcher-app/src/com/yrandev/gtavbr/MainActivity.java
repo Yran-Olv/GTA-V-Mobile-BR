@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.30-br");
+        badge.setText("Yran_Dev • v1.0.34-br");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.30-br");
+        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.34-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -543,7 +543,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.30-br)")
+            .setTitle("Logs da Launcher (v1.0.34-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -606,39 +606,52 @@ public class MainActivity extends Activity {
             File extCfg = new File(filesRoot, "config.json");
             File intCfg = new File(getFilesDir(), "config.json");
             JSONObject cfg = new JSONObject();
+            File existing = extCfg.exists() ? extCfg : (intCfg.exists() ? intCfg : null);
+            if (existing != null && existing.length() > 20) {
+                try {
+                    byte[] old = new byte[(int) existing.length()];
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(existing)) {
+                        fis.read(old);
+                    }
+                    cfg = new JSONObject(new String(old, "UTF-8"));
+                } catch (Exception ignored) {}
+            }
             cfg.put("game_folder_path", new File(filesRoot, "game_data").getAbsolutePath());
-            cfg.put("scale", 0.8);
-            cfg.put("drs_enabled", true);
-            cfg.put("start_mode", 1);
-            cfg.put("android_heap_gb", 4);
-            cfg.put("fps_limit", 60);
-            cfg.put("fullscreen", true);
-            cfg.put("mute", false);
-            cfg.put("multiplayer", false);
-            cfg.put("online", false);
-            cfg.put("player_name", "Michael");
-            cfg.put("touch_sensitivity", 1);
-            cfg.put("phone_graphics", true);
-            cfg.put("phone_lod", true);
-            cfg.put("taau_enabled", true);
-            cfg.put("cas_sharpness", 0.6);
-            cfg.put("bc_half", false);
-            JSONArray args = new JSONArray();
-            args.put("-FrameQueueLimit=2");
-            args.put("-fastscriptcore");
-            args.put("-nodefrag");
-            args.put("-nodisplaycalibration");
-            args.put("-disableDebugPadButtons");
-            args.put("-disallowdebugpad");
-            args.put("-noSocialClub");
-            args.put("-Script_all=warning");
-            args.put("-replay_all=warning");
-            args.put("-nonetwork");
-            cfg.put("extra_args", args);
+            if (!cfg.has("scale")) cfg.put("scale", 0.8);
+            if (!cfg.has("drs_enabled")) cfg.put("drs_enabled", true);
+            if (!cfg.has("start_mode")) cfg.put("start_mode", 1);
+            int curHeap = cfg.optInt("android_heap_gb", 0);
+            if (curHeap < 6) cfg.put("android_heap_gb", 6);
+            if (!cfg.has("fps_limit")) cfg.put("fps_limit", 60);
+            if (!cfg.has("fullscreen")) cfg.put("fullscreen", true);
+            if (!cfg.has("mute")) cfg.put("mute", false);
+            if (!cfg.has("multiplayer")) cfg.put("multiplayer", false);
+            if (!cfg.has("online")) cfg.put("online", false);
+            if (!cfg.has("player_name")) cfg.put("player_name", "Michael");
+            if (!cfg.has("touch_sensitivity")) cfg.put("touch_sensitivity", 1);
+            if (!cfg.has("phone_graphics")) cfg.put("phone_graphics", true);
+            if (!cfg.has("phone_lod")) cfg.put("phone_lod", true);
+            if (!cfg.has("taau_enabled")) cfg.put("taau_enabled", true);
+            if (!cfg.has("cas_sharpness")) cfg.put("cas_sharpness", 0.6);
+            if (!cfg.has("bc_half")) cfg.put("bc_half", false);
+            if (!cfg.has("extra_args")) {
+                JSONArray args = new JSONArray();
+                args.put("-FrameQueueLimit=2");
+                args.put("-fastscriptcore");
+                args.put("-nodefrag");
+                args.put("-nodisplaycalibration");
+                args.put("-disableDebugPadButtons");
+                args.put("-disallowdebugpad");
+                args.put("-noSocialClub");
+                args.put("-Script_all=warning");
+                args.put("-replay_all=warning");
+                args.put("-nonetwork");
+                cfg.put("extra_args", args);
+            }
             byte[] data = cfg.toString(2).getBytes("UTF-8");
             try (FileOutputStream fos = new FileOutputStream(extCfg)) { fos.write(data); }
             try (FileOutputStream fos = new FileOutputStream(intCfg)) { fos.write(data); }
-            log("ensureConfigJson: criado config.json em " + intCfg.getAbsolutePath());
+            log("ensureConfigJson: salvo (heap=" + cfg.optInt("android_heap_gb") + "GB) em " + intCfg.getAbsolutePath());
         } catch (Exception e) {
             log("ensureConfigJson ERRO: " + e.getMessage());
         }
@@ -650,6 +663,7 @@ public class MainActivity extends Activity {
             if (filesRoot == null) filesRoot = getFilesDir();
             ensureConfigJson(filesRoot);
             patchSubtitleFrontendXml(filesRoot);
+            ensureDlcListAndManifest(filesRoot);
             log("startGameActivity: carregando dev.muguet.GameActivity...");
             Class<?> gameAct = Class.forName("dev.muguet.GameActivity");
             Intent launch = new Intent(this, gameAct);
@@ -896,6 +910,11 @@ public class MainActivity extends Activity {
         Button saveImportBtn = createActionButton("IMPORTAR SAVE", "#2563EB", "#FFFFFF");
         saveImportBtn.setOnClickListener(v -> importSaveFile());
         engRow.addView(saveImportBtn);
+        engRow.addView(spacer(dp(8)));
+
+        Button autoBtn = createActionButton("★ CONFIG. RECOMENDADA (AUTO)", "#10B981", "#0A0D12");
+        autoBtn.setOnClickListener(v -> applyRecommendedSettings());
+        engRow.addView(autoBtn);
         panel.addView(engRow);
 
         // 100% Native PT-BR Engine Config (config.json)
@@ -912,12 +931,14 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         final JSONObject cfg = tmpCfg;
 
+        final android.content.SharedPreferences engPrefs = getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE);
         final int[] fpsVal = { cfg.optInt("fps_limit", 60) };
-        final int[] heapVal = { cfg.optInt("android_heap_gb", 4) };
+        final int[] heapVal = { cfg.optInt("android_heap_gb", 6) };
         final double[] scaleVal = { cfg.optDouble("scale", 0.8) };
         final boolean[] drsVal = { cfg.optBoolean("drs_enabled", true) };
         final boolean[] bcHalfVal = { cfg.optBoolean("bc_half", false) };
         final boolean[] muteVal = { cfg.optBoolean("mute", false) };
+        final boolean[] showFpsVal = { engPrefs.getBoolean("show_fps", true) };
 
         final Button fpsBtn = createActionButton("META DE FPS: " + fpsVal[0] + " FPS", "#1F2937", "#FFFFFF");
         fpsBtn.setOnClickListener(v -> {
@@ -970,6 +991,13 @@ public class MainActivity extends Activity {
             muteBtn.setBackground(makeCardBg(Color.parseColor(muteVal[0] ? "#7F1D1D" : "#065F46"), 0, 6));
         });
 
+        final Button showFpsBtn = createActionButton("MOSTRAR FPS: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"), showFpsVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+        showFpsBtn.setOnClickListener(v -> {
+            showFpsVal[0] = !showFpsVal[0];
+            showFpsBtn.setText("MOSTRAR FPS: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"));
+            showFpsBtn.setBackground(makeCardBg(Color.parseColor(showFpsVal[0] ? "#065F46" : "#374151"), 0, 6));
+        });
+
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setPadding(0, 0, 0, dp(10));
@@ -978,6 +1006,8 @@ public class MainActivity extends Activity {
         row2.addView(bcBtn);
         row2.addView(spacer(dp(8)));
         row2.addView(muteBtn);
+        row2.addView(spacer(dp(8)));
+        row2.addView(showFpsBtn);
         panel.addView(row2);
 
         Button saveCfgBtn = createActionButton("SALVAR CONFIGURACOES DO JOGO", "#10B981", "#0A0D12");
@@ -989,8 +1019,19 @@ public class MainActivity extends Activity {
                 cfg.put("drs_enabled", drsVal[0]);
                 cfg.put("bc_half", bcHalfVal[0]);
                 cfg.put("mute", muteVal[0]);
+                engPrefs.edit()
+                    .putBoolean("show_fps", showFpsVal[0])
+                    .putInt("graphics_fps_limit", fpsVal[0])
+                    .putInt("graphics_heap_gb", heapVal[0])
+                    .putBoolean("gta5_drs_enabled", drsVal[0])
+                    .apply();
+                byte[] cfgBytes = cfg.toString(2).getBytes("UTF-8");
                 try (FileOutputStream fos = new FileOutputStream(cfgFile)) {
-                    fos.write(cfg.toString(2).getBytes("UTF-8"));
+                    fos.write(cfgBytes);
+                }
+                File intCfgFile = new File(getFilesDir(), "config.json");
+                try (FileOutputStream fos = new FileOutputStream(intCfgFile)) {
+                    fos.write(cfgBytes);
                 }
                 Toast.makeText(this, "Configuracoes salvas em config.json!", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
@@ -1251,6 +1292,7 @@ public class MainActivity extends Activity {
         if (m.id.equals("legenda-ptbr")) {
             patchSubtitleFrontendXml(filesRoot);
         }
+        ensureDlcListAndManifest(filesRoot);
         getSharedPreferences("gtav_br_mods", MODE_PRIVATE).edit()
             .putString(m.id, m.version)
             .apply();
@@ -1297,6 +1339,14 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+            if (!updated && files != null) {
+                JSONArray newEntry = new JSONArray();
+                newEntry.put(relPath);
+                newEntry.put(newSize);
+                newEntry.put(System.currentTimeMillis() / 1000L);
+                files.put(newEntry);
+                updated = true;
+            }
             if (updated) {
                 try (FileOutputStream fos = new FileOutputStream(mf)) {
                     fos.write(root.toString().getBytes("UTF-8"));
@@ -1305,6 +1355,153 @@ public class MainActivity extends Activity {
             }
         } catch (Exception e) {
             log("updateManifestEntry ERRO: " + e.getMessage());
+        }
+    }
+
+    private void ensureDlcListAndManifest(File filesRoot) {
+        try {
+            File dataDir = new File(filesRoot, "game_data/data");
+            File dlcXml = new File(dataDir, "common/data/dlcList.xml");
+            if (!dlcXml.exists()) return;
+            byte[] b = new byte[(int) dlcXml.length()];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(dlcXml)) {
+                fis.read(b);
+            }
+            String xml = new String(b, "UTF-8");
+            boolean xmlChanged = false;
+            String[] packs = {"modPolicia", "eup"};
+            for (String pack : packs) {
+                File packDir = new File(dataDir, "x64/dlcPacks/" + pack);
+                File rpfFile = new File(packDir, "dlc.rpf");
+                if (rpfFile.exists() && rpfFile.length() > 0) {
+                    String tag = "<Item>platform:\\dlcPacks\\" + pack + "\\</Item>";
+                    if (!xml.contains(tag)) {
+                        xml = xml.replace("</Paths>", "\t\t" + tag + "\r\n\t</Paths>");
+                        xmlChanged = true;
+                    }
+                    String[] packFiles = {"dlc.rpf", "setup2.xml", "content.xml"};
+                    for (String pf : packFiles) {
+                        File f = new File(packDir, pf);
+                        if (f.exists()) {
+                            updateManifestEntry(filesRoot, "x64/dlcPacks/" + pack + "/" + pf, f.length());
+                        }
+                    }
+                }
+            }
+            if (xmlChanged) {
+                try (FileOutputStream fos = new FileOutputStream(dlcXml)) {
+                    fos.write(xml.getBytes("UTF-8"));
+                }
+                log("ensureDlcListAndManifest: dlcList.xml atualizado (modPolicia + eup)!");
+            }
+            updateManifestEntry(filesRoot, "common/data/dlcList.xml", dlcXml.length());
+        } catch (Exception e) {
+            log("ensureDlcListAndManifest ERRO: " + e.getMessage());
+        }
+    }
+
+    private void applyRecommendedSettings() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) am.getMemoryInfo(mi);
+            double ramGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
+
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            double wIn = dm.widthPixels / (double) Math.max(1f, dm.xdpi);
+            double hIn = dm.heightPixels / (double) Math.max(1f, dm.ydpi);
+            double diagIn = Math.hypot(wIn, hIn);
+            int swDp = getResources().getConfiguration().smallestScreenWidthDp;
+
+            String deviceName = Build.MANUFACTURER + " " + Build.MODEL;
+            String chip = Build.HARDWARE;
+            if (Build.VERSION.SDK_INT >= 31) {
+                chip = Build.SOC_MODEL + " (" + Build.HARDWARE + ")";
+            }
+
+            int recHeap;
+            int recFps;
+            double recScale;
+            boolean recBcHalf;
+            String tier;
+            if (ramGb >= 14.5) {
+                tier = "Ultra Flagship (16 GB+ RAM)";
+                recHeap = 8; recFps = 60; recScale = 1.0; recBcHalf = false;
+            } else if (ramGb >= 10.5) {
+                tier = "Flagship (12 GB RAM)";
+                recHeap = 6; recFps = 60; recScale = 0.9; recBcHalf = false;
+            } else if (ramGb >= 7.2) {
+                tier = "Alto Desempenho (8 GB RAM)";
+                recHeap = 5; recFps = 60; recScale = 0.8; recBcHalf = false;
+            } else if (ramGb >= 5.2) {
+                tier = "Intermediario (6 GB RAM)";
+                recHeap = 4; recFps = 30; recScale = 0.7; recBcHalf = true;
+            } else {
+                tier = "Entrada (4 GB RAM)";
+                recHeap = 3; recFps = 30; recScale = 0.55; recBcHalf = true;
+            }
+
+            String hudPreset;
+            float hudScale;
+            if (swDp >= 600 || diagIn >= 7.5) {
+                hudPreset = "TABLET_WIDE";
+                hudScale = 1.05f;
+            } else if (diagIn >= 6.5) {
+                hudPreset = "DEFAULT";
+                hudScale = 1.0f;
+            } else {
+                hudPreset = "DEFAULT";
+                hudScale = 0.88f;
+            }
+
+            File filesRoot = getExternalFilesDir(null);
+            if (filesRoot == null) filesRoot = getFilesDir();
+            ensureConfigJson(filesRoot);
+
+            File extCfg = new File(filesRoot, "config.json");
+            File intCfg = new File(getFilesDir(), "config.json");
+            byte[] old = new byte[(int) extCfg.length()];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(extCfg)) { fis.read(old); }
+            JSONObject cfg = new JSONObject(new String(old, "UTF-8"));
+            cfg.put("android_heap_gb", recHeap);
+            cfg.put("fps_limit", recFps);
+            cfg.put("scale", recScale);
+            cfg.put("drs_enabled", true);
+            cfg.put("bc_half", recBcHalf);
+            byte[] outBytes = cfg.toString(2).getBytes("UTF-8");
+            try (FileOutputStream fos = new FileOutputStream(extCfg)) { fos.write(outBytes); }
+            try (FileOutputStream fos = new FileOutputStream(intCfg)) { fos.write(outBytes); }
+
+            getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE).edit()
+                .putString("gta5_hud_preset", hudPreset)
+                .putFloat("touch_hud_global_scale", hudScale)
+                .putInt("graphics_fps_limit", recFps)
+                .putInt("graphics_heap_gb", recHeap)
+                .putBoolean("gta5_drs_enabled", true)
+                .apply();
+
+            showSettingsTab();
+
+            String summary = "Aparelho: " + deviceName + "\n"
+                + "Chipset: " + chip + "\n"
+                + String.format(java.util.Locale.US, "RAM Total: %.1f GB (%s)\n", ramGb, tier)
+                + String.format(java.util.Locale.US, "Tela: %.1f\" (%dx%d, sw%ddp)\n\n", diagIn, dm.widthPixels, dm.heightPixels, swDp)
+                + "Ajustes aplicados automaticamente:\n"
+                + "• Memoria WASM: " + recHeap + " GB\n"
+                + "• Meta de FPS: " + recFps + " FPS\n"
+                + "• Resolucao Interna: " + Math.round(recScale * 100) + "% (DRS Ligado)\n"
+                + "• Reduzir Texturas: " + (recBcHalf ? "Ligado" : "Desligado") + "\n"
+                + "• Layout HUD: " + hudPreset + " (Escala " + Math.round(hudScale * 100) + "%)";
+
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Configuracao Recomendada Aplicada!")
+                .setMessage(summary)
+                .setPositiveButton("OK", null)
+                .show();
+            log("applyRecommendedSettings: " + deviceName + " ram=" + ramGb + "GB heap=" + recHeap + "GB hud=" + hudPreset);
+        } catch (Exception e) {
+            Toast.makeText(this, "Erro ao detectar aparelho: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

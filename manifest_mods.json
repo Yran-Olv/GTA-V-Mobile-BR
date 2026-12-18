@@ -1,5 +1,5 @@
 {
-  "launcher_version": "1.0.30-br",
+  "launcher_version": "1.0.34-br",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "mods": [
     {
@@ -21,7 +21,7 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "description": "Script nativo .ysc com icone Cheats liberado no celular (Modo Historia), ocorrencias COPOM, voz de prisao, algemar e reforco PM/ROTA/Aguia.",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
