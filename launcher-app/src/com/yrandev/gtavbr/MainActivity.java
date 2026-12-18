@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.41-br  ↗");
+        badge.setText("Yran_Dev • v1.0.42-br  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.41-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.42-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -650,7 +650,7 @@ public class MainActivity extends Activity {
 
         final String fullReport = sb.toString();
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Telemetria & Diagnostico (v1.0.41-br)")
+            .setTitle("Telemetria & Diagnostico (v1.0.42-br)")
             .setMessage(fullReport)
             .setPositiveButton("FECHAR", null)
             .setNeutralButton("COPIAR TUDO", (d, w) -> {
@@ -1339,6 +1339,7 @@ public class MainActivity extends Activity {
             final boolean[] showFpsVal = { engPrefs.getBoolean("show_fps", true) };
             final boolean[] ramGraphVal = { engPrefs.getBoolean("ram_graph_enabled", false) };
             final boolean[] muteVal = { cfg.optBoolean("mute", false) };
+            final int[] hudOpVal = { engPrefs.getInt("touch_hud_opacity", 95) };
 
             panel.addView(makeSectionHeader("FPS, MEMORIA RAM & HARDWARE"));
 
@@ -1393,10 +1394,16 @@ public class MainActivity extends Activity {
             });
             addRowButtons(panel, showFpsBtn, ramBtn, turboBtn, muteBtn);
 
+            final Button hudOpBtn = createActionButton("OPACIDADE HUD: " + hudOpVal[0] + "%", "#1F2937", "#FFFFFF");
+            hudOpBtn.setOnClickListener(v -> {
+                hudOpVal[0] = (hudOpVal[0] < 60) ? 75 : (hudOpVal[0] < 85 ? 90 : (hudOpVal[0] < 98 ? 100 : 50));
+                hudOpBtn.setText("OPACIDADE HUD: " + hudOpVal[0] + "%");
+            });
+
             Button hudBtn = createActionButton("EDITAR LAYOUT DOS BOTOES (HUD)", "#F59E0B", "#111827");
             hudBtn.setOnClickListener(v -> openEngineActivity("com.playgta5.launcher.controls.HudCustomizerActivity"));
 
-            Button savePerfBtn = createActionButton("SALVAR DESEMPENHO & AUDIO", "#10B981", "#0A0D12");
+            Button savePerfBtn = createActionButton("SALVAR DESEMPENHO & HUD", "#10B981", "#0A0D12");
             savePerfBtn.setOnClickListener(v -> {
                 try {
                     cfg.put("fps_limit", fpsVal[0]);
@@ -1411,13 +1418,14 @@ public class MainActivity extends Activity {
                         .putBoolean("snapdragon_gpu_turbo", turboVal[0])
                         .putBoolean("show_fps", showFpsVal[0])
                         .putBoolean("ram_graph_enabled", ramGraphVal[0])
+                        .putInt("touch_hud_opacity", hudOpVal[0])
                         .apply();
-                    Toast.makeText(this, "Desempenho e monitoramento salvos!", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Desempenho e opacidade do HUD salvos!", Toast.LENGTH_SHORT).show();
                 } catch (Exception e) {
                     Toast.makeText(this, "Erro ao salvar: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
             });
-            addRowButtons(panel, hudBtn, savePerfBtn);
+            addRowButtons(panel, hudOpBtn, hudBtn, savePerfBtn);
 
         } else {
             // === PAGE 3: SAVES & SISTEMA ===
