@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.53-br",
-  "launcher_version_code": 81,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.53.apk",
-  "launcher_changelog": "Corrigido o instalador interno de atualizacoes do APK (novo ApkUpdateProvider proprio sem depender do FileProvider ofuscado), ajuste de layout dos cards com o banner de atualizacao, zero conflito de botoes no mod policial e escolta real de presos ate a Delegacia.",
+  "launcher_version": "1.0.54-br",
+  "launcher_version_code": 82,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.54.apk",
+  "launcher_changelog": "Central Policia BR completa no botao PM com 6 submenus e todas as 60 acoes do mod (escolher qual ocorrencia COPOM quiser, abordagem/revista/prisao/liberar, parceiro no carro e reforcos, todas as 20 viaturas BR, 6 fardas EUP + personagens, consertar/giroflex/delegacias).",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
@@ -30,8 +30,8 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.7.0",
-      "description": "Script nativo .ysc: Zero conflito com freio/mira, prisao com escolta real na viatura ate a Delegacia (rota amarela + marcador 3D), parceiros PM com Taser nao-letal e cessar-fogo automatico ao render suspeito.",
+      "version": "1.8.0",
+      "description": "Script nativo .ysc: Suporte completo as 60 acoes dos submenus PM (escolher qualquer ocorrencia, 20 viaturas BR, 6 fardas EUP, abordagem/revista/prisao com escolta ao DP, liberar suspeito, parceiro com Taser, consertar/giroflex e delegacias).",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
     },

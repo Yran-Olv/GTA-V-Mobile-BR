@@ -61,8 +61,34 @@ S_PRISONER_PED    = 49  # Preso algemado sendo conduzido para a Delegacia
 S_PRISONER_BLIP   = 50  # Blip do preso algemado
 S_DP_DELIV_BLIP   = 51  # Blip + rota GPS de entrega na Delegacia
 S_ESCORT_TICK     = 52  # Throttle de check de escolta
+S_PM_STATE        = 53  # 0=aguardando pulso HI, 1=aguardando pulso LO (Base-8 -> 0..63!)
+S_PM_HI           = 54  # Digito HI (0..7) do comando recebido
+S_PM_GAP_T        = 55  # Timestamp do fim do pulso HI (timeout 1200ms)
 
-STATIC_COUNT = 58
+STATIC_COUNT = 60
+
+ALL_BR_VEHICLES = [
+    ("Trailblazer PMESP",         "police"),
+    ("Trailblazer Forca Tatica",  "police2"),
+    ("Trailblazer ROTA / BAEP",   "police3"),
+    ("Viatura Descaracterizada",  "police4"),
+    ("Moto ROCAM (NC 750X)",      "policeb"),
+    ("Helicoptero Aguia",         "polmav"),
+    ("Renault Duster PMESP",      "policeold1"),
+    ("Trailblazer PM 2",          "policeold2"),
+    ("S10 Tatica PM",             "policet"),
+    ("L200 PRF Rodoviaria",       "sheriff"),
+    ("Trailblazer PMPR",          "sheriff2"),
+    ("Policia Federal / Civil 1", "fbi"),
+    ("Policia Federal / Civil 2", "fbi2"),
+    ("Ford Ranger Ambiental",     "pranger"),
+    ("Hilux Salva-Vidas",         "lguard"),
+    ("Ambulancia SAMU",           "ambulance"),
+    ("Bombeiros BMSP",            "firetruk"),
+    ("Onibus PM",                 "pbus"),
+    ("Duster / Van PM",           "speedo"),
+    ("Guincho Policial",          "flatbed"),
+]
 
 DP_EUP_PRESETS = [
     ("Farda: PMESP Patrulha",
@@ -161,6 +187,9 @@ def build_policia_br():
     s.push_int(0); s.store_static(S_PRISONER_BLIP)
     s.push_int(0); s.store_static(S_DP_DELIV_BLIP)
     s.push_int(0); s.store_static(S_ESCORT_TICK)
+    s.push_int(0); s.store_static(S_PM_STATE)
+    s.push_int(0); s.store_static(S_PM_HI)
+    s.push_int(0); s.store_static(S_PM_GAP_T)
 
     # Create Police Station blip (Mission Row DP Central)
     s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7)
@@ -1749,15 +1778,25 @@ def build_policia_br():
     s.ret(0, 0)
 
     # =========================================================
-    # __TICK_PM_PULSE() -> 100% CONFLICT-FREE PageDown(207) + PageUp(208) dual-key pulse decoder!
-    # Rejects whenever Aim(25), Attack(24), Brake(72), or Accelerate(71) is held so normal driving/
-    # shooting/aiming NEVER triggers PM commands by accident!
-    # locals: 2=valid_hold, 3=now, 4=dt
+    # __TICK_PM_PULSE() -> 100% CONFLICT-FREE 2-Pulse Base-8 decoder (0..63 = 64 commands!)
+    # Uses PageDown(207) + PageUp(208) held simultaneously; aborts if Aim/Attack/Brake/Gas held.
+    # Each digit d in 0..7 is held for (d+1)*85ms (tolerance +/-42ms), separated by 140ms gap.
+    # locals: 2=digit, 3=now, 4=dt
     # =========================================================
     s.func("__TICK_PM_PULSE", params=0, num_locals=3)
     l_pp_end = s.new_label("pp_end")
     l_pp_rel = s.new_label("pp_rel")
     l_pp_abort = s.new_label("pp_abort")
+    l_pp_lo = s.new_label("pp_lo")
+
+    # Timeout state=1 back to 0 if > 1400ms elapsed since pulse 1 ended
+    l_pp_no_to = s.new_label("pp_noto")
+    s.load_static(S_PM_STATE); s.push_int(1); s.ieq_jz(l_pp_no_to)
+    s.load_static(S_PM_HOLD_START); s.push_int(0); s.ieq_jz(l_pp_no_to)
+    s.native("GET_GAME_TIMER", 0, 1); s.load_static(S_PM_GAP_T); s.isub()
+    s.push_int(1400); s.igt_jz(l_pp_no_to)
+    s.push_int(0); s.store_static(S_PM_STATE)
+    s.label(l_pp_no_to)
 
     # Abort immediately if player is actually pressing Aim(25), Attack(24), Brake(72) or Gas(71)
     for conflict_ctrl in (25, 24, 72, 71):
@@ -1773,56 +1812,278 @@ def build_policia_br():
     s.native("GET_GAME_TIMER", 0, 1); s.store_static(S_PM_HOLD_START)
     s.j(l_pp_end)
 
-    # Conflict button pressed -> cancel any partial timer without firing!
+    # Conflict button pressed -> cancel any partial pulse without firing!
     s.label(l_pp_abort)
     s.push_int(0); s.store_static(S_PM_HOLD_START)
+    s.push_int(0); s.store_static(S_PM_STATE)
     s.j(l_pp_end)
 
-    # Keys released: if we were recording, decode hold duration dt into exact command!
+    # Keys released: if we were recording, decode digit d = clamp((dt - 43) / 85, 0, 7)
     s.label(l_pp_rel)
     s.load_static(S_PM_HOLD_START); s.push_int(0); s.igt_jz(l_pp_end)
-    s.native("GET_GAME_TIMER", 0, 1); s.load_static(S_PM_HOLD_START); s.isub(); s.store_local(4)
+    s.native("GET_GAME_TIMER", 0, 1); s.store_local(3)
+    s.load_local(3); s.load_static(S_PM_HOLD_START); s.isub(); s.store_local(4)
     s.push_int(0); s.store_static(S_PM_HOLD_START)
-    # Ignore accidental micro-glitches < 45ms
-    s.load_local(4); s.push_int(45); s.ige_jz(l_pp_end)
+    # Ignore accidental micro-glitches < 35ms
+    s.load_local(4); s.push_int(35); s.ige_jz(l_pp_end)
 
-    # Dispatch buckets (100ms apart, +/-50ms margin — rock solid at 25..120 FPS!):
-    # <150: Nova Ocorrencia COPOM (random 1..5)
-    # 150..249: Cancelar Ocorrencia (7)
-    # 250..349: Dar Voz de Prisao (8)
-    # 350..449: Revistar Suspeito (17)
-    # 450..549: Prender / Algemar (9)
-    # 550..649: Parceiro PM no Carro (16)
-    # 650..749: Reforco PM Viatura (10)
-    # 750..849: Apoio Tatico ROTA/BAEP (11)
-    # 850..949: Apoio Aereo Aguia (12)
-    # >=950:    SAMU Curar + Municao (13)
-    buckets = [
-        (150, -1),
-        (250,  7),
-        (350,  8),
-        (450, 17),
-        (550,  9),
-        (650, 16),
-        (750, 10),
-        (850, 11),
-        (950, 12),
-    ]
-    for thresh, cid in buckets:
-        l_nxt = s.new_label(f"ppb_{thresh}")
-        s.load_local(4); s.push_int(thresh); s.ilt_jz(l_nxt)
-        if cid == -1:
-            s.push_int(2); s.push_int(7); s.native("GET_RANDOM_INT_IN_RANGE", 2, 1)
-            s.call("__HANDLE_CMD")
-        else:
-            s.push_int(cid); s.call("__HANDLE_CMD")
-        s.j(l_pp_end)
-        s.label(l_nxt)
-    # >= 950ms -> SAMU (13)
-    s.push_int(13); s.call("__HANDLE_CMD")
+    # Compute digit 0..7
+    l_d_pos = s.new_label("pp_dpos")
+    l_d_cap = s.new_label("pp_dcap")
+    s.load_local(4); s.push_int(43); s.isub(); s.push_int(85); s.idiv(); s.store_local(2)
+    s.load_local(2); s.push_int(0); s.ilt_jz(l_d_pos)
+    s.push_int(0); s.store_local(2)
+    s.label(l_d_pos)
+    s.load_local(2); s.push_int(7); s.igt_jz(l_d_cap)
+    s.push_int(7); s.store_local(2)
+    s.label(l_d_cap)
+
+    # State 0 -> store HI digit and wait for LO pulse; State 1 -> compute HI*8 + LO & dispatch!
+    s.load_static(S_PM_STATE); s.push_int(0); s.ieq_jz(l_pp_lo)
+    s.load_local(2); s.store_static(S_PM_HI)
+    s.push_int(1); s.store_static(S_PM_STATE)
+    s.load_local(3); s.store_static(S_PM_GAP_T)
+    s.j(l_pp_end)
+
+    s.label(l_pp_lo)
+    s.push_int(0); s.store_static(S_PM_STATE)
+    s.load_static(S_PM_HI); s.push_int(8); s.imul(); s.load_local(2); s.iadd()
+    s.call("__HANDLE_PM_EX")
 
     s.label(l_pp_end)
     s.ret(0, 0)
+
+    # =========================================================
+    # __PM_SPAWN_VEH(idx: local 0) -> Spawns any of the 20 BR Police vehicles 6.5m in front!
+    # locals: 3=hash, 4..6=pos, 7=h, 8=veh
+    # =========================================================
+    s.func("__PM_SPAWN_VEH", params=1, num_locals=6)
+    l_pv_end = s.new_label("pv_end")
+    l_pv_go = s.new_label("pv_go")
+    pv_lbls = [s.new_label(f"pv_{i}") for i in range(len(ALL_BR_VEHICLES))]
+    s.load_local(0); s.switch([(i, pv_lbls[i]) for i in range(len(ALL_BR_VEHICLES))])
+    s.j(l_pv_end)
+    for i, (vname, vmodel) in enumerate(ALL_BR_VEHICLES):
+        s.label(pv_lbls[i])
+        s.push_hash(vmodel); s.store_local(3)
+        s.j(l_pv_go)
+    s.label(l_pv_go)
+    s.load_local(3); s.call("__LOAD_MODEL"); s.jz(l_pv_end)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_float(0.0); s.push_float(6.5); s.push_float(0.5)
+    s.native("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", 4, 3); s.store_vec3_local(4)
+    s.native("PLAYER_PED_ID", 0, 1); s.native("GET_ENTITY_HEADING", 1, 1); s.store_local(7)
+    s.load_local(3); s.load_vec3_local(4); s.load_local(7); s.push_int(1); s.push_int(0); s.push_int(0)
+    s.native("CREATE_VEHICLE", 8, 1); s.store_local(8)
+    s.load_local(8); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_pv_end)
+    s.load_local(8); s.push_float(5.0); s.native("SET_VEHICLE_ON_GROUND_PROPERLY", 2, 1); s.drop()
+    s.load_local(8); s.push_float(0.0); s.native("SET_VEHICLE_DIRT_LEVEL", 2, 0)
+    s.load_local(8); s.push_int(1); s.push_int(1); s.push_int(0); s.native("SET_VEHICLE_ENGINE_ON", 4, 0)
+    s.load_local(3); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.addr_local(8); s.native("SET_VEHICLE_AS_NO_LONGER_NEEDED", 1, 0)
+    s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    emit_notify_str(s, "~b~VIATURA BR:~w~ Viatura entregue a sua frente! Entre para patrulhar.")
+    s.label(l_pv_end)
+    s.ret(1, 0)
+
+    # =========================================================
+    # __HANDLE_PM_EX(cmd: local 0) -> Full 60-command dispatcher for PoliceOverlay submenus!
+    # locals: 3=veh/ent, 4=tmp
+    # =========================================================
+    s.func("__HANDLE_PM_EX", params=1, num_locals=2)
+    l_ex_end = s.new_label("ex_end")
+    # Vehicle range 20..39
+    l_not_veh = s.new_label("ex_nveh")
+    s.load_local(0); s.push_int(20); s.ige_jz(l_not_veh)
+    s.load_local(0); s.push_int(40); s.ilt_jz(l_not_veh)
+    s.load_local(0); s.push_int(20); s.isub(); s.call("__PM_SPAWN_VEH")
+    s.j(l_ex_end)
+    s.label(l_not_veh)
+
+    # EUP uniform range 40..45
+    l_not_eup = s.new_label("ex_neup")
+    s.load_local(0); s.push_int(40); s.ige_jz(l_not_eup)
+    s.load_local(0); s.push_int(46); s.ilt_jz(l_not_eup)
+    s.load_local(0); s.push_int(40); s.isub(); s.call("__DP_EQUIP_EUP")
+    s.j(l_ex_end)
+    s.label(l_not_eup)
+
+    ex_ids = list(range(1, 20)) + list(range(46, 60))
+    ex_lbls = {k: s.new_label(f"ex_{k}") for k in ex_ids}
+    s.load_local(0); s.switch([(k, ex_lbls[k]) for k in ex_ids])
+    s.j(l_ex_end)
+
+    # 1..5: Specific COPOM Callouts
+    for c_id in range(1, 6):
+        s.label(ex_lbls[c_id])
+        s.push_int(c_id); s.call("__START_CALLOUT")
+        s.j(l_ex_end)
+    # 6: Random COPOM Callout
+    s.label(ex_lbls[6])
+    s.push_int(1); s.push_int(6); s.native("GET_RANDOM_INT_IN_RANGE", 2, 1); s.call("__START_CALLOUT")
+    s.j(l_ex_end)
+    # 7: Toggle Auto Patrol
+    s.label(ex_lbls[7])
+    s.push_int(1); s.call("__HANDLE_CMD")
+    s.j(l_ex_end)
+    # 8: Cancel Callout
+    s.label(ex_lbls[8])
+    s.push_int(7); s.call("__HANDLE_CMD")
+    s.j(l_ex_end)
+    # 9: Dar Voz de Prisao
+    s.label(ex_lbls[9])
+    s.call("__CMD_SURRENDER")
+    s.j(l_ex_end)
+    # 10: Revistar Suspeito
+    s.label(ex_lbls[10])
+    s.call("__CMD_SEARCH")
+    s.j(l_ex_end)
+    # 11: Prender / Algemar
+    s.label(ex_lbls[11])
+    s.call("__CMD_ARREST")
+    s.j(l_ex_end)
+    # 12: Liberar Suspeito / Encerrar Abordagem
+    s.label(ex_lbls[12])
+    l_rel_no_st = s.new_label("rel_nost")
+    s.load_static(S_STOPPED_PED); s.store_local(3)
+    s.load_local(3); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_rel_no_st)
+    s.load_local(3); s.push_int(0); s.native("SET_ENABLE_HANDCUFFS", 2, 0)
+    s.load_local(3); s.push_int(0); s.native("SET_ENTITY_INVINCIBLE", 2, 0)
+    s.load_local(3); s.push_int(0); s.native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 2, 0)
+    s.load_local(3); s.native("CLEAR_PED_TASKS", 1, 0)
+    s.load_local(3); s.push_float(10.0); s.push_int(10); s.native("TASK_WANDER_STANDARD", 3, 0)
+    s.addr_static(S_STOPPED_PED); s.native("SET_PED_AS_NO_LONGER_NEEDED", 1, 0)
+    s.push_int(0); s.store_static(S_STOPPED_PED)
+    s.label(l_rel_no_st)
+    s.push_int(0); s.store_static(S_SURRENDERED)
+    emit_notify_str(s, "~g~PM:~w~ Cidadao / abordado liberado para seguir caminho.")
+    s.j(l_ex_end)
+    # 13: Ir para Delegacia Central (Entrega Preso / DP)
+    s.label(ex_lbls[13])
+    l_tp13_p = s.new_label("tp13_p")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_tp13_p)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(3)
+    s.load_local(3); s.push_float(407.0); s.push_float(-984.0); s.push_float(29.5); s.push_int(0); s.push_int(0); s.push_int(0)
+    s.native("SET_ENTITY_COORDS_NO_OFFSET", 7, 0)
+    s.j(l_ex_end)
+    s.label(l_tp13_p)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7); s.push_int(0); s.push_int(0); s.push_int(0)
+    s.native("SET_ENTITY_COORDS_NO_OFFSET", 7, 0)
+    s.j(l_ex_end)
+    # 14..19: Backup & Partners
+    s.label(ex_lbls[14]); s.call("__CMD_PARTNER"); s.j(l_ex_end)
+    s.label(ex_lbls[15]); s.push_int(0); s.call("__CMD_BACKUP"); s.j(l_ex_end)
+    s.label(ex_lbls[16]); s.push_int(1); s.call("__CMD_BACKUP"); s.j(l_ex_end)
+    s.label(ex_lbls[17]); s.push_int(2); s.call("__CMD_BACKUP"); s.j(l_ex_end)
+    s.label(ex_lbls[18]); s.push_int(13); s.call("__HANDLE_CMD"); s.j(l_ex_end)
+    s.label(ex_lbls[19]); s.push_int(14); s.call("__HANDLE_CMD"); s.j(l_ex_end)
+
+    # 46..49: Classic Ped Models
+    for cid, pmodel, plbl in [
+        (46, "s_m_y_cop_01",     "Policial PM Classico equipado!"),
+        (47, "s_m_y_swat_01",    "Tatico SWAT / BOPE equipado!"),
+        (48, "s_m_y_hwaycop_01", "Policial Rodoviario equipado!"),
+        (49, "player_zero",      "Personagem restaurado para Michael!"),
+    ]:
+        s.label(ex_lbls[cid])
+        s.push_hash(pmodel); s.call("__LOAD_MODEL"); s.drop()
+        s.native("PLAYER_ID", 0, 1); s.push_hash(pmodel); s.native("SET_PLAYER_MODEL", 2, 0)
+        s.push_int(0); s.native("WAIT", 1, 0)
+        s.native("PLAYER_PED_ID", 0, 1); s.native("SET_PED_DEFAULT_COMPONENT_VARIATION", 1, 0)
+        s.push_hash(pmodel); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+        if cid != 49:
+            s.call("__EQUIP_POLICE_KIT")
+        emit_notify_str(s, f"~b~Vestiario PM:~w~ {plbl}")
+        s.j(l_ex_end)
+
+    # 50: Toggle On/Off Duty
+    s.label(ex_lbls[50])
+    l_ex_go_on = s.new_label("ex_go_on")
+    s.load_static(S_ON_DUTY); s.jz(l_ex_go_on)
+    s.push_int(15); s.call("__HANDLE_CMD")
+    s.j(l_ex_end)
+    s.label(l_ex_go_on)
+    s.push_int(1); s.store_static(S_ON_DUTY)
+    s.call("__SETUP_RELATIONS")
+    s.call("__EQUIP_POLICE_KIT")
+    s.push_int(0); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
+    s.native("PLAYER_ID", 0, 1); s.native("CLEAR_PLAYER_WANTED_LEVEL", 1, 0)
+    emit_notify_str(s, "~b~COPOM PM:~w~ Voce entrou em servico! Patrulha manual pronta.")
+    s.j(l_ex_end)
+
+    # 51: Kit Policial Completo
+    s.label(ex_lbls[51])
+    s.call("__EQUIP_POLICE_KIT")
+    emit_notify_str(s, "~b~PM:~w~ Kit Policial completo (Armas + Taser + Colete) equipado!")
+    s.j(l_ex_end)
+
+    # 52: Consertar e Limpar Viatura Atual
+    s.label(ex_lbls[52])
+    l_ex_nv52 = s.new_label("ex_nv52")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_ex_nv52)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(3)
+    s.load_local(3); s.native("SET_VEHICLE_FIXED", 1, 0)
+    s.load_local(3); s.push_float(0.0); s.native("SET_VEHICLE_DIRT_LEVEL", 2, 0)
+    emit_notify_str(s, "~g~Viatura:~w~ Consertada e limpa!")
+    s.j(l_ex_end)
+    s.label(l_ex_nv52)
+    emit_notify_str(s, "~y~Viatura:~w~ Entre em uma viatura primeiro.")
+    s.j(l_ex_end)
+
+    # 53: Ligar / Desligar Sirene (Giroflex)
+    s.label(ex_lbls[53])
+    l_ex_nv53 = s.new_label("ex_nv53")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_ex_nv53)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(3)
+    s.load_local(3); s.load_local(3); s.native("IS_VEHICLE_SIREN_ON", 1, 1); s.inot()
+    s.native("SET_VEHICLE_SIREN", 2, 0)
+    emit_notify_str(s, "~b~Giroflex:~w~ Sirene alternada!")
+    s.j(l_ex_end)
+    s.label(l_ex_nv53)
+    emit_notify_str(s, "~y~Giroflex:~w~ Entre em uma viatura primeiro.")
+    s.j(l_ex_end)
+
+    # 54: Desvirar Viatura
+    s.label(ex_lbls[54])
+    l_ex_nv54 = s.new_label("ex_nv54")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_ex_nv54)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(3)
+    s.load_local(3); s.push_float(5.0); s.native("SET_VEHICLE_ON_GROUND_PROPERLY", 2, 1); s.drop()
+    emit_notify_str(s, "~g~Viatura:~w~ Desvirada!")
+    s.j(l_ex_end)
+    s.label(l_ex_nv54)
+    emit_notify_str(s, "~y~Viatura:~w~ Entre em uma viatura primeiro.")
+    s.j(l_ex_end)
+
+    # 55..58: Teleportes Delegacias & Prisao
+    for cid, tx, ty, tz, tname in [
+        (55,  407.0,  -984.0, 29.5, "Delegacia Central (Mission Row)"),
+        (56, 1853.0,  3686.0, 34.3, "DP Sandy Shores"),
+        (57, -446.0,  6014.0, 31.7, "DP Paleto Bay"),
+        (58, 1846.0,  2585.0, 45.7, "Prisao Bolingbroke"),
+    ]:
+        s.label(ex_lbls[cid])
+        l_tp_ped = s.new_label(f"extp_{cid}")
+        s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_tp_ped)
+        s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(3)
+        s.load_local(3); s.push_float(tx); s.push_float(ty); s.push_float(tz); s.push_int(0); s.push_int(0); s.push_int(0)
+        s.native("SET_ENTITY_COORDS_NO_OFFSET", 7, 0)
+        emit_notify_str(s, f"~b~Teleporte:~w~ {tname}")
+        s.j(l_ex_end)
+        s.label(l_tp_ped)
+        s.native("PLAYER_PED_ID", 0, 1); s.push_float(tx); s.push_float(ty); s.push_float(tz); s.push_int(0); s.push_int(0); s.push_int(0)
+        s.native("SET_ENTITY_COORDS_NO_OFFSET", 7, 0)
+        emit_notify_str(s, f"~b~Teleporte:~w~ {tname}")
+        s.j(l_ex_end)
+
+    # 59: Limpar Nivel de Procurado (0 Estrelas)
+    s.label(ex_lbls[59])
+    s.push_int(0); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
+    s.native("PLAYER_ID", 0, 1); s.native("CLEAR_PLAYER_WANTED_LEVEL", 1, 0)
+    s.native("PLAYER_ID", 0, 1); s.push_int(1); s.native("SET_POLICE_IGNORE_PLAYER", 2, 0)
+    emit_notify_str(s, "~g~COPOM:~w~ Nivel de procurado zerado (0 estrelas)!")
+
+    s.label(l_ex_end)
+    s.ret(1, 0)
 
     # =========================================================
     # __CMD_PARTNER() -> Spawns up to 2 PM partners who join player's group & enter your car!

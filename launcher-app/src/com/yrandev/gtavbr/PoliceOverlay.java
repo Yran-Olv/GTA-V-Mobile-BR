@@ -17,6 +17,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,15 +25,25 @@ import java.lang.reflect.Field;
 import java.util.HashSet;
 
 /**
- * Floating native Android quick-access Police BR button (vector shield + PM) + 10-action panel
- * attached directly into dev.muguet.GameActivity.overlay (TYPE_APPLICATION_PANEL HUD window).
- * Matches exact TouchControls top-bar diameter, Y-alignment, and spacing both on foot and in car!
+ * Full Police BR (LSPDFR) Floating Command Center attached directly into GameActivity.overlay.
+ * - Pixel-aligned circular vector-Shield PM button matching TouchControls top row on foot & in car.
+ * - Complete 6-category Submenu UI covering ALL 60 Police BR actions:
+ *   Ocorrencias COPOM, Abordagem & Prisao, Reforcos & Parceiros, 20 Viaturas BR, Fardas EUP & Vestiario, Viatura & Servico.
+ * - Sends commands 1..59 via 100%-conflict-free 2-pulse Base-8 protocol on PageDown + PageUp.
  */
 public class PoliceOverlay {
 
     private static final String TAG = "GTAVBR-PM";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean sendingPulse = false;
+
+    private static final int PAGE_MAIN     = 0;
+    private static final int PAGE_CALLOUTS = 1;
+    private static final int PAGE_STOP     = 2;
+    private static final int PAGE_BACKUP   = 3;
+    private static final int PAGE_VEHICLES = 4;
+    private static final int PAGE_OUTFITS  = 5;
+    private static final int PAGE_UTILITY  = 6;
 
     public static void attach(final Activity act) {
         if (act == null) return;
@@ -54,9 +65,7 @@ public class PoliceOverlay {
             Field f = act.getClass().getDeclaredField("overlay");
             f.setAccessible(true);
             Object obj = f.get(act);
-            if (obj instanceof ViewGroup) {
-                return (ViewGroup) obj;
-            }
+            if (obj instanceof ViewGroup) return (ViewGroup) obj;
         } catch (Throwable ignored) {}
         return null;
     }
@@ -103,9 +112,7 @@ public class PoliceOverlay {
             Field f = obj.getClass().getDeclaredField(name);
             f.setAccessible(true);
             return f.getFloat(obj);
-        } catch (Throwable ignored) {
-            return def;
-        }
+        } catch (Throwable ignored) { return def; }
     }
 
     private static boolean readInCar(Activity act) {
@@ -113,9 +120,7 @@ public class PoliceOverlay {
             Field f = act.getClass().getDeclaredField("inCar");
             f.setAccessible(true);
             return f.getBoolean(act);
-        } catch (Throwable ignored) {
-            return false;
-        }
+        } catch (Throwable ignored) { return false; }
     }
 
     private static Object readControls(Activity act) {
@@ -123,15 +128,9 @@ public class PoliceOverlay {
             Field f = act.getClass().getDeclaredField("controls");
             f.setAccessible(true);
             return f.get(act);
-        } catch (Throwable ignored) {
-            return null;
-        }
+        } catch (Throwable ignored) { return null; }
     }
 
-    /**
-     * Aligns pmToggle to the EXACT pixel diameter, Y-center, and horizontal spacing
-     * of TouchControls' top row (btn_camera, btn_phone, btn_pause, btn_settings, btn_headlights, btn_radio).
-     */
     private static void syncButtonToTopBar(Activity act, ViewGroup root, LinearLayout pmToggle, int[] lastGeom) {
         try {
             Object ctrl = readControls(act);
@@ -153,9 +152,6 @@ public class PoliceOverlay {
 
             int diamPx, leftPx, topPx;
             if (z > 0.5f && k0 > 100f) {
-                // Exact TouchControls geometry:
-                // centerX = (e0 + k0) / 2, top buttons have radius = 20*hudScale, centerY = l0 + 26,
-                // spacing = 46 units: gear = +69 -> next on-foot = +115; radio = +161 -> next in-car = +207
                 float centerX = (e0 + k0) * 0.5f;
                 float offsetUnits = inCar ? 207.0f : 115.0f;
                 float cxPx = (centerX + offsetUnits) * z;
@@ -164,7 +160,6 @@ public class PoliceOverlay {
                 leftPx = Math.round(cxPx - diamPx * 0.5f);
                 topPx = Math.round(cyPx - diamPx * 0.5f);
             } else {
-                // Clean fallback before TouchControls finishes first layout
                 int rw = root.getWidth() > 0 ? root.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
                 float d = act.getResources().getDisplayMetrics().density;
                 diamPx = Math.round(44f * hudScale * d);
@@ -173,7 +168,6 @@ public class PoliceOverlay {
                 topPx = Math.round(6f * d);
             }
 
-            // Clamp inside screen bounds
             int maxW = root.getWidth() > 0 ? root.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
             if (leftPx + diamPx > maxW - dp(act, 6)) leftPx = maxW - diamPx - dp(act, 6);
             if (topPx < dp(act, 2)) topPx = dp(act, 2);
@@ -192,8 +186,13 @@ public class PoliceOverlay {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Sends ANY command ID 0..63 to policia_br.ysc via 2-pulse Base-8 protocol
+     * on PageDown + PageUp (100% conflict-free with Aim/Attack/Brake/Gas).
+     */
     @SuppressWarnings("unchecked")
-    private static void sendTimedPmPulse(final Activity act, final int holdMs, final String label) {
+    private static void sendPmCommand(final Activity act, final int cmdId, final String label) {
+        if (cmdId < 0 || cmdId > 63) return;
         if (sendingPulse) {
             try { Toast.makeText(act, "Aguarde o comando anterior...", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
             return;
@@ -202,23 +201,141 @@ public class PoliceOverlay {
             Field f = act.getClass().getDeclaredField("keyboardKeys");
             f.setAccessible(true);
             final HashSet<String> keys = (HashSet<String>) f.get(act);
-            if (keys != null) {
-                sendingPulse = true;
-                keys.add("PageDown");
-                keys.add("PageUp");
-                Log.i(TAG, "sendTimedPmPulse START: PageDown+PageUp " + holdMs + "ms (" + label + ")");
+            if (keys == null) return;
+
+            final int hi = cmdId / 8;
+            final int lo = cmdId % 8;
+            final int hiMs = (hi + 1) * 85;
+            final int gapMs = 140;
+            final int loMs = (lo + 1) * 85;
+
+            sendingPulse = true;
+            Log.i(TAG, "sendPmCommand id=" + cmdId + " (hi=" + hi + "[" + hiMs + "ms], lo=" + lo + "[" + loMs + "ms]): " + label);
+
+            // Pulse 1 (HI)
+            keys.add("PageDown");
+            keys.add("PageUp");
+            MAIN.postDelayed(() -> {
+                try {
+                    keys.remove("PageDown");
+                    keys.remove("PageUp");
+                } catch (Throwable ignored) {}
+
+                // Gap -> Pulse 2 (LO)
                 MAIN.postDelayed(() -> {
                     try {
-                        keys.remove("PageDown");
-                        keys.remove("PageUp");
-                        Log.i(TAG, "sendTimedPmPulse END: PageDown+PageUp " + holdMs + "ms (" + label + ")");
+                        keys.add("PageDown");
+                        keys.add("PageUp");
                     } catch (Throwable ignored) {}
-                    MAIN.postDelayed(() -> sendingPulse = false, 80);
-                }, holdMs);
-            }
+                    MAIN.postDelayed(() -> {
+                        try {
+                            keys.remove("PageDown");
+                            keys.remove("PageUp");
+                        } catch (Throwable ignored) {}
+                        MAIN.postDelayed(() -> sendingPulse = false, 110);
+                    }, loMs);
+                }, gapMs);
+            }, hiMs);
         } catch (Throwable t) {
             sendingPulse = false;
-            Log.e(TAG, "sendTimedPmPulse error: " + t.getMessage());
+            Log.e(TAG, "sendPmCommand error: " + t.getMessage());
+        }
+    }
+
+    private static String[][] itemsForPage(int page) {
+        switch (page) {
+            case PAGE_CALLOUTS:
+                return new String[][] {
+                    {"Perseguicao: Carro Roubado",    "1", "#1E40AF"},
+                    {"Fuga em Moto (ROCAM)",          "2", "#1D4ED8"},
+                    {"Assalto / Suspeito Armado",     "3", "#B45309"},
+                    {"Tiroteio / Gangue (3 Suspeitos)","4","#991B1B"},
+                    {"Motorista Perigoso / Alta Vel.","5", "#0369A1"},
+                    {"Ocorrencia Aleatoria COPOM",    "6", "#4338CA"},
+                    {"Alternar Patrulha Automatica",  "7", "#374151"},
+                    {"Cancelar Ocorrencia Atual",     "8", "#7F1D1D"},
+                };
+            case PAGE_STOP:
+                return new String[][] {
+                    {"Dar Voz de Prisao (Render)",    "9",  "#0369A1"},
+                    {"Revistar Suspeito (Busca)",     "10", "#B45309"},
+                    {"Prender / Algemar (Levar DP)",  "11", "#0F766E"},
+                    {"Liberar Suspeito / Abordado",   "12", "#374151"},
+                    {"Ir p/ Delegacia (Entregar)",    "13", "#1E40AF"},
+                    {"Limpar Procurado (0 Estrelas)", "59", "#065F46"},
+                };
+            case PAGE_BACKUP:
+                return new String[][] {
+                    {"Parceiro PM (Entra no Carro)",  "14", "#047857"},
+                    {"Reforco PM (Viatura + 2 PMs)",  "15", "#1D4ED8"},
+                    {"Apoio Tatico (ROTA / BAEP)",    "16", "#4338CA"},
+                    {"Apoio Aereo (Helic. Aguia)",    "17", "#6D28D9"},
+                    {"Chamar SAMU (Curar + Municao)", "18", "#15803D"},
+                    {"Dispensar Todos Reforcos",      "19", "#7F1D1D"},
+                };
+            case PAGE_VEHICLES:
+                return new String[][] {
+                    {"Trailblazer PMESP",             "20", "#1E3A8A"},
+                    {"Trailblazer Forca Tatica",      "21", "#1E40AF"},
+                    {"Trailblazer ROTA / BAEP",       "22", "#312E81"},
+                    {"Viatura Descaracterizada",      "23", "#374151"},
+                    {"Moto ROCAM (NC 750X)",          "24", "#0369A1"},
+                    {"Helicoptero Aguia",             "25", "#6D28D9"},
+                    {"Renault Duster PMESP",          "26", "#1D4ED8"},
+                    {"Trailblazer PM 2",              "27", "#1E40AF"},
+                    {"S10 Tatica PM",                 "28", "#312E81"},
+                    {"L200 PRF Rodoviaria",           "29", "#B45309"},
+                    {"Trailblazer PMPR",              "30", "#1E3A8A"},
+                    {"Policia Federal / Civil 1",     "31", "#1F2937"},
+                    {"Policia Federal / Civil 2",     "32", "#1F2937"},
+                    {"Ford Ranger Ambiental",         "33", "#065F46"},
+                    {"Hilux Salva-Vidas",             "34", "#991B1B"},
+                    {"Ambulancia SAMU",               "35", "#B91C1C"},
+                    {"Bombeiros BMSP",                "36", "#991B1B"},
+                    {"Onibus PM",                     "37", "#374151"},
+                    {"Duster / Van PM",               "38", "#374151"},
+                    {"Guincho Policial",              "39", "#4B5563"},
+                };
+            case PAGE_OUTFITS:
+                return new String[][] {
+                    {"Farda BR: PMESP Patrulha",      "40", "#1E40AF"},
+                    {"Farda BR: ROTA",                "41", "#312E81"},
+                    {"Farda BR: BAEP / Forca Tatica", "42", "#1F2937"},
+                    {"Farda BR: PRF Rodoviaria",      "43", "#B45309"},
+                    {"Farda BR: Policia Civil SP",    "44", "#374151"},
+                    {"Farda BR: GARRA Tatico",        "45", "#1F2937"},
+                    {"Policial PM Classico",          "46", "#0369A1"},
+                    {"Tatico SWAT / BOPE",            "47", "#4338CA"},
+                    {"Policial Rodoviario",           "48", "#0F766E"},
+                    {"Voltar Personagem (Michael)",   "49", "#4B5563"},
+                };
+            case PAGE_UTILITY:
+                return new String[][] {
+                    {"Entrar / Sair de Servico PM",   "50", "#1E40AF"},
+                    {"Kit Policial (Armas+Taser)",    "51", "#0F766E"},
+                    {"Consertar & Limpar Viatura",    "52", "#047857"},
+                    {"Ligar / Desligar Giroflex",     "53", "#1D4ED8"},
+                    {"Desvirar Viatura",              "54", "#0369A1"},
+                    {"Ir p/ Delegacia Central (DP)",  "55", "#374151"},
+                    {"Ir p/ DP Sandy Shores",         "56", "#374151"},
+                    {"Ir p/ DP Paleto Bay",           "57", "#374151"},
+                    {"Ir p/ Prisao Bolingbroke",      "58", "#4B5563"},
+                    {"Limpar Procurado (0 Estrelas)", "59", "#065F46"},
+                };
+            default:
+                return new String[0][0];
+        }
+    }
+
+    private static String titleForPage(int page) {
+        switch (page) {
+            case PAGE_CALLOUTS: return "OCORRENCIAS COPOM (ESCOLHA)";
+            case PAGE_STOP:     return "ABORDAGEM & PRISAO";
+            case PAGE_BACKUP:   return "REFORCOS & PARCEIROS PM";
+            case PAGE_VEHICLES: return "VIATURAS BRASILEIRAS (20)";
+            case PAGE_OUTFITS:  return "FARDAS BR (EUP) & VESTIARIO";
+            case PAGE_UTILITY:  return "VIATURA, DELEGACIAS & SERVICO";
+            default:            return "POLICIA BR - CENTRAL COPOM";
         }
     }
 
@@ -241,7 +358,7 @@ public class PoliceOverlay {
             overlay.setTranslationZ(dp(act, 32));
         }
 
-        // 1. Dedicated Police BR circular button (centered Shield icon + centered PM label)
+        // 1. Pixel-aligned circular PM toggle button
         final LinearLayout pmToggle = new LinearLayout(act);
         pmToggle.setOrientation(LinearLayout.VERTICAL);
         pmToggle.setGravity(Gravity.CENTER);
@@ -275,92 +392,203 @@ public class PoliceOverlay {
         toggleLp.gravity = Gravity.TOP | Gravity.START;
         overlay.addView(pmToggle, toggleLp);
 
-        // 2. Expandable Full-Name Police BR Panel (10 actions over reliable PageDown pulse protocol)
+        // 2. Full Multi-Page Police BR Command Center Panel
         final LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(makeRoundBg(act, Color.parseColor("#EE0B1220"), Color.parseColor("#CC3B82F6"), 12));
+        panel.setBackground(makeRoundBg(act, Color.parseColor("#F00B1220"), Color.parseColor("#CC3B82F6"), 12));
         panel.setPadding(dp(act, 12), dp(act, 9), dp(act, 12), dp(act, 10));
         panel.setVisibility(View.GONE);
         panel.setClickable(true);
         panel.setFocusable(false);
 
+        // Header bar (Back button + Title + Close button)
         LinearLayout header = new LinearLayout(act);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(act, 4), 0, dp(act, 2), dp(act, 7));
+        header.setPadding(dp(act, 2), 0, dp(act, 2), dp(act, 8));
 
-        TextView title = new TextView(act);
-        title.setText("POLICIA BR - ABORDAGEM & APOIO");
-        title.setTextColor(Color.parseColor("#93C5FD"));
-        title.setTextSize(12);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        UiIcons.setLeft(title, UiIcons.SHIELD, 15, Color.parseColor("#93C5FD"));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        header.addView(title, tlp);
+        final Button backBtn = new Button(act);
+        backBtn.setText("VOLTAR");
+        backBtn.setTextColor(Color.WHITE);
+        backBtn.setTextSize(10);
+        backBtn.setTypeface(null, Typeface.BOLD);
+        backBtn.setAllCaps(false);
+        backBtn.setFocusable(false);
+        backBtn.setMinWidth(0);
+        backBtn.setMinimumWidth(0);
+        backBtn.setMinHeight(0);
+        backBtn.setMinimumHeight(0);
+        backBtn.setPadding(dp(act, 9), dp(act, 4), dp(act, 9), dp(act, 4));
+        backBtn.setBackground(makeRoundBg(act, Color.parseColor("#1E3A8A"), Color.parseColor("#6693C5FD"), 6));
+        backBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bkLp.rightMargin = dp(act, 8);
+        header.addView(backBtn, bkLp);
+
+        final TextView titleTv = new TextView(act);
+        titleTv.setText(titleForPage(PAGE_MAIN));
+        titleTv.setTextColor(Color.parseColor("#93C5FD"));
+        titleTv.setTextSize(12);
+        titleTv.setTypeface(null, Typeface.BOLD);
+        titleTv.setGravity(Gravity.CENTER_VERTICAL);
+        UiIcons.setLeft(titleTv, UiIcons.SHIELD, 15, Color.parseColor("#93C5FD"));
+        header.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         ImageView closeBtn = new ImageView(act);
         closeBtn.setImageDrawable(UiIcons.make(act, UiIcons.CLOSE, 18, Color.parseColor("#F87171")));
         closeBtn.setPadding(dp(act, 6), dp(act, 4), dp(act, 4), dp(act, 4));
         closeBtn.setClickable(true);
-        closeBtn.setOnClickListener(v -> {
-            panel.setVisibility(View.GONE);
-            pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
-        });
         header.addView(closeBtn, new LinearLayout.LayoutParams(dp(act, 28), dp(act, 26)));
         panel.addView(header);
 
-        final String[][] actions = {
-            {"Nova Ocorrencia COPOM",    "100",  "#1E40AF"},
-            {"Cancelar Ocorrencia",      "200",  "#7F1D1D"},
-            {"Dar Voz de Prisao",        "300",  "#0369A1"},
-            {"Revistar Suspeito",        "400",  "#B45309"},
-            {"Prender / Algemar",        "500",  "#0F766E"},
-            {"Parceiro PM (No Carro)",   "600",  "#047857"},
-            {"Reforco PM (Viatura)",     "700",  "#1D4ED8"},
-            {"Apoio Tatico (ROTA/BAEP)", "800",  "#4338CA"},
-            {"Apoio Aereo (Aguia)",      "900",  "#6D28D9"},
-            {"SAMU (Curar + Municao)",   "1000", "#15803D"},
+        // Scrollable body container (handles 6-card main menu OR 20-vehicle list cleanly!)
+        final ScrollView bodyScroll = new ScrollView(act);
+        bodyScroll.setVerticalScrollBarEnabled(true);
+        final LinearLayout bodyCol = new LinearLayout(act);
+        bodyCol.setOrientation(LinearLayout.VERTICAL);
+        bodyScroll.addView(bodyCol);
+        panel.addView(bodyScroll, new LinearLayout.LayoutParams(
+            dp(act, 392), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final int[] currentPage = { PAGE_MAIN };
+
+        final Runnable closePanel = () -> {
+            panel.setVisibility(View.GONE);
+            currentPage[0] = PAGE_MAIN;
+            pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
+        };
+        closeBtn.setOnClickListener(v -> closePanel.run());
+
+        final Runnable[] renderPageRef = new Runnable[1];
+        renderPageRef[0] = () -> {
+            int pg = currentPage[0];
+            titleTv.setText(titleForPage(pg));
+            backBtn.setVisibility(pg == PAGE_MAIN ? View.GONE : View.VISIBLE);
+            bodyCol.removeAllViews();
+            bodyScroll.scrollTo(0, 0);
+
+            // Cap scroll height neatly so it never covers steering/pedals
+            int maxH = dp(act, pg == PAGE_MAIN ? 215 : 225);
+            bodyScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(act, 392), LinearLayout.LayoutParams.WRAP_CONTENT));
+            bodyScroll.post(() -> {
+                if (bodyScroll.getHeight() > maxH) {
+                    bodyScroll.setLayoutParams(new LinearLayout.LayoutParams(dp(act, 392), maxH));
+                }
+            });
+
+            if (pg == PAGE_MAIN) {
+                // 6 rich category cards (2x3) covering 100% of the Police BR mod!
+                final Object[][] cats = {
+                    {"Ocorrencias COPOM",    "5 tipos + aleatoria + cancelar",  PAGE_CALLOUTS, "#1E40AF"},
+                    {"Abordagem & Prisao",   "Voz, Revista, Algema, Liberar",   PAGE_STOP,     "#0F766E"},
+                    {"Reforcos & Parceiros", "Parceiro no Carro, ROTA, Aguia",  PAGE_BACKUP,   "#4338CA"},
+                    {"Viaturas BR (20)",     "PMESP, ROTA, ROCAM, PRF, SAMU",   PAGE_VEHICLES, "#1D4ED8"},
+                    {"Fardas & Vestiario",   "6 Fardas EUP BR + Personagens",   PAGE_OUTFITS,  "#B45309"},
+                    {"Viatura & Servico",    "Consertar, Giroflex, DPs, Kit",   PAGE_UTILITY,  "#374151"},
+                };
+                for (int i = 0; i < cats.length; i += 2) {
+                    LinearLayout row = new LinearLayout(act);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    rlp.bottomMargin = (i + 2 < cats.length) ? dp(act, 6) : 0;
+
+                    for (int c = 0; c < 2 && (i + c) < cats.length; c++) {
+                        final String cTitle = (String) cats[i + c][0];
+                        final String cSub = (String) cats[i + c][1];
+                        final int targetPg = (Integer) cats[i + c][2];
+                        final int bgCol = Color.parseColor((String) cats[i + c][3]);
+
+                        LinearLayout card = new LinearLayout(act);
+                        card.setOrientation(LinearLayout.VERTICAL);
+                        card.setGravity(Gravity.CENTER_VERTICAL);
+                        card.setClickable(true);
+                        card.setFocusable(false);
+                        card.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#88FFFFFF"), 8));
+                        card.setPadding(dp(act, 10), dp(act, 8), dp(act, 10), dp(act, 8));
+
+                        TextView ct = new TextView(act);
+                        ct.setText(cTitle);
+                        ct.setTextColor(Color.WHITE);
+                        ct.setTextSize(11.5f);
+                        ct.setTypeface(null, Typeface.BOLD);
+                        card.addView(ct);
+
+                        TextView cs = new TextView(act);
+                        cs.setText(cSub);
+                        cs.setTextColor(Color.parseColor("#DBEAFE"));
+                        cs.setTextSize(9.5f);
+                        cs.setPadding(0, dp(act, 2), 0, 0);
+                        card.addView(cs);
+
+                        card.setOnClickListener(v -> {
+                            currentPage[0] = targetPg;
+                            renderPageRef[0].run();
+                        });
+
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                        if (c == 0) clp.rightMargin = dp(act, 8);
+                        row.addView(card, clp);
+                    }
+                    bodyCol.addView(row, rlp);
+                }
+
+                // Quick subtle tip at bottom of main menu
+                TextView hint = new TextView(act);
+                hint.setText("Dica: ative 'Entrar em Servico' 1x no Celular > Cheats > Policia BR para ligar o modulo.");
+                hint.setTextColor(Color.parseColor("#9CA3AF"));
+                hint.setTextSize(9.5f);
+                hint.setGravity(Gravity.CENTER);
+                hint.setPadding(0, dp(act, 7), 0, 0);
+                bodyCol.addView(hint);
+            } else {
+                String[][] items = itemsForPage(pg);
+                for (int i = 0; i < items.length; i += 2) {
+                    LinearLayout row = new LinearLayout(act);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    rlp.bottomMargin = (i + 2 < items.length) ? dp(act, 5) : 0;
+
+                    for (int c = 0; c < 2 && (i + c) < items.length; c++) {
+                        final String label = items[i + c][0];
+                        final int cmdId = Integer.parseInt(items[i + c][1]);
+                        final int bgCol = Color.parseColor(items[i + c][2]);
+
+                        Button b = new Button(act);
+                        b.setText(label);
+                        b.setTextColor(Color.WHITE);
+                        b.setTextSize(10.5f);
+                        b.setTypeface(null, Typeface.BOLD);
+                        b.setAllCaps(false);
+                        b.setFocusable(false);
+                        b.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#88FFFFFF"), 8));
+                        b.setPadding(dp(act, 8), dp(act, 8), dp(act, 8), dp(act, 8));
+                        b.setMinHeight(0);
+                        b.setMinimumHeight(0);
+                        b.setOnClickListener(v -> {
+                            sendPmCommand(act, cmdId, label);
+                            closePanel.run();
+                            try {
+                                Toast.makeText(act, "PM: " + label, Toast.LENGTH_SHORT).show();
+                            } catch (Throwable ignored) {}
+                        });
+
+                        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                        if (c == 0) blp.rightMargin = dp(act, 8);
+                        row.addView(b, blp);
+                    }
+                    bodyCol.addView(row, rlp);
+                }
+            }
         };
 
-        for (int i = 0; i < actions.length; i += 2) {
-            LinearLayout row = new LinearLayout(act);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = (i + 2 < actions.length) ? dp(act, 5) : 0;
-
-            for (int c = 0; c < 2 && (i + c) < actions.length; c++) {
-                final String label = actions[i + c][0];
-                final int holdMs = Integer.parseInt(actions[i + c][1]);
-                final int bgCol = Color.parseColor(actions[i + c][2]);
-
-                Button b = new Button(act);
-                b.setText(label);
-                b.setTextColor(Color.WHITE);
-                b.setTextSize(11);
-                b.setTypeface(null, Typeface.BOLD);
-                b.setAllCaps(false);
-                b.setFocusable(false);
-                b.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#88FFFFFF"), 8));
-                b.setPadding(dp(act, 10), dp(act, 8), dp(act, 10), dp(act, 8));
-                b.setMinHeight(0);
-                b.setMinimumHeight(0);
-                b.setOnClickListener(v -> {
-                    sendTimedPmPulse(act, holdMs, label);
-                    panel.setVisibility(View.GONE);
-                    pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
-                    try {
-                        Toast.makeText(act, "PM: " + label, Toast.LENGTH_SHORT).show();
-                    } catch (Throwable ignored) {}
-                });
-
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 186), LinearLayout.LayoutParams.WRAP_CONTENT);
-                if (c == 0) blp.rightMargin = dp(act, 8);
-                row.addView(b, blp);
-            }
-            panel.addView(row, rlp);
-        }
+        backBtn.setOnClickListener(v -> {
+            currentPage[0] = PAGE_MAIN;
+            renderPageRef[0].run();
+        });
 
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -370,20 +598,21 @@ public class PoliceOverlay {
 
         pmToggle.setOnClickListener(v -> {
             boolean open = (panel.getVisibility() != View.VISIBLE);
-            panel.setVisibility(open ? View.VISIBLE : View.GONE);
-            pmToggle.setBackground(makeCircleBg(
-                act,
-                Color.parseColor(open ? "#FF2563EB" : "#DD1D4ED8"),
-                Color.parseColor(open ? "#FFFFFFFF" : "#EE93C5FD")
-            ));
-            overlay.bringToFront();
+            if (open) {
+                currentPage[0] = PAGE_MAIN;
+                renderPageRef[0].run();
+                panel.setVisibility(View.VISIBLE);
+                pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#FF2563EB"), Color.parseColor("#FFFFFFFF")));
+                overlay.bringToFront();
+            } else {
+                closePanel.run();
+            }
         });
 
         root.addView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         overlay.bringToFront();
 
-        // Sync button size, top alignment, and on-foot vs in-car horizontal slot with TouchControls!
         final int[] lastGeom = {-1, -1, -1};
         final Runnable syncLoop = new Runnable() {
             @Override
