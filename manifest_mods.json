@@ -39,6 +39,14 @@
       "description": "Fardas PMESP, ROTA, BAEP, PRF e Policia Federal adaptadas para Android.",
       "size_mb": 150.1,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/eup_android_dlc.zip"
+    },
+    {
+      "id": "policia-br-dublagem",
+      "name": "Dublagem PT-BR: Radio COPOM + Policiais & Suspeitos",
+      "version": "1.0.0",
+      "description": "Vozes brasileiras no Radio Policial (COPOM), policiais, bombeiros, SAMU, gangues/suspeitos e civis abordados (Opus 48kHz Android).",
+      "size_mb": 241.1,
+      "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/dublagem_policia_ptbr_android.zip"
     }
   ]
 }
