@@ -187,7 +187,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.38-br  ↗");
+        badge.setText("Yran_Dev • v1.0.39-br  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -234,7 +234,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.38-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.39-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -628,7 +628,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.38-br)")
+            .setTitle("Logs da Launcher (v1.0.39-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
