@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.40-br  ↗");
+        badge.setText("Yran_Dev • v1.0.41-br  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.40-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.41-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -616,22 +616,58 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showLogsDialog() {
-        StringBuilder sb = new StringBuilder();
-        if (logFile != null && logFile.exists()) {
-            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(logFile))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line).append("\n");
-            } catch (Exception e) {
-                sb.append("Erro ao ler log: ").append(e.getMessage());
+    private String readTailFile(File f, int maxChars) {
+        if (f == null || !f.exists() || f.length() == 0) return "(vazio)";
+        try {
+            long len = f.length();
+            long skip = Math.max(0, len - maxChars);
+            byte[] buf = new byte[(int) (len - skip)];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                if (skip > 0) fis.skip(skip);
+                fis.read(buf);
             }
-        } else {
-            sb.append("Nenhum log gravado ainda.");
+            return new String(buf, "UTF-8");
+        } catch (Exception e) {
+            return "Erro ao ler " + f.getName() + ": " + e.getMessage();
         }
+    }
+
+    private void showLogsDialog() {
+        File root = getExternalFilesDir(null);
+        if (root == null) root = getFilesDir();
+        final File telFile = new File(root, "telemetry_session.log");
+        final File prevTelFile = new File(root, "telemetry_prev.log");
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== TELEMETRIA & TRAVAMENTOS (ULTIMA SESSAO) ===\n");
+        sb.append(readTailFile(telFile, 6000)).append("\n\n");
+        if (prevTelFile.exists() && prevTelFile.length() > 0) {
+            sb.append("=== SESSAO ANTERIOR ===\n");
+            sb.append(readTailFile(prevTelFile, 2500)).append("\n\n");
+        }
+        sb.append("=== LOG DA LAUNCHER ===\n");
+        sb.append(readTailFile(logFile, 3000));
+
+        final String fullReport = sb.toString();
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.40-br)")
-            .setMessage(sb.toString())
+            .setTitle("Telemetria & Diagnostico (v1.0.41-br)")
+            .setMessage(fullReport)
             .setPositiveButton("FECHAR", null)
+            .setNeutralButton("COPIAR TUDO", (d, w) -> {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("GTAV_BR_Telemetry", fullReport));
+                        Toast.makeText(this, "Logs e telemetria copiados! Pode colar para analise.", Toast.LENGTH_LONG).show();
+                    }
+                } catch (Exception ignored) {}
+            })
+            .setNegativeButton("LIMPAR", (d, w) -> {
+                if (telFile.exists()) telFile.delete();
+                if (prevTelFile.exists()) prevTelFile.delete();
+                if (logFile != null && logFile.exists()) logFile.delete();
+                Toast.makeText(this, "Logs limpos!", Toast.LENGTH_SHORT).show();
+            })
             .show();
     }
 

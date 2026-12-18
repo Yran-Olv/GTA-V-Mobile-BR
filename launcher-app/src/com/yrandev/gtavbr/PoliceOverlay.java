@@ -28,6 +28,7 @@ public class PoliceOverlay {
 
     public static void attach(final Activity act) {
         if (act == null) return;
+        try { GameTelemetry.start(act); } catch (Throwable ignored) {}
         MAIN.post(() -> {
             try {
                 installOverlay(act);
