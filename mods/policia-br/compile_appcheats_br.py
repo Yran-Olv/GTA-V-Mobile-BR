@@ -1120,11 +1120,63 @@ def build_appcheats():
     return s.build_rsc7(verify=True)
 
 
+def patch_cellphone_flashhand(orig_rpf_path: str):
+    """Patch cellphone_flashhand.ysc so 'Cheats' (appCheats / Policia BR) ALWAYS appears
+    in slot 8 (9th slot on phone) in Story Mode too — removing the WasmSandbox-only gate."""
+    import struct, zlib
+    import rpf7_android as rpf
+    import disasm_ysc
+
+    with open(orig_rpf_path, "rb") as f:
+        orig = f.read()
+    magic, cnt, nlen, enc_flag = struct.unpack_from("<4I", orig, 0)
+    assert magic == 0x52504637 and enc_flag == 0x0FFFFFF9
+    ent_raw = rpf.aes1_dec(orig[16:16 + cnt * 16])
+    nam_raw = rpf.aes1_dec(orig[16 + cnt * 16:16 + cnt * 16 + nlen])
+
+    for i in range(1, cnt):
+        b = ent_raw[i * 16:(i + 1) * 16]
+        no = struct.unpack_from("<H", b, 0)[0]
+        nm = nam_raw[no:nam_raw.index(b"\x00", no)].decode("ascii")
+        if nm == "cellphone_flashhand.ysc":
+            csz = b[2] | (b[3] << 8) | (b[4] << 16)
+            off = ((b[5] | (b[6] << 8) | (b[7] << 16)) & 0x7FFFFF) * 512
+            sys_flags, gfx_flags = struct.unpack_from("<2I", b, 8)
+            blob = orig[off:off + csz]
+            hdr = blob[:16]
+            raw = bytearray(zlib.decompress(rpf.aes1_dec(blob[16:]), -15))
+
+            # Exact sequence at code+0x91E5:
+            # PUSH_CONST_S16 0x7D89 ("WasmSandbox"); STRING; NATIVE(1,1,98); JZ +0x003B
+            needle = bytes.fromhex("43897d662c050062563b00")
+            patched = bytes.fromhex("43897d662c0500622b0000")  # DROP; NOP; NOP
+            cnt_hits = raw.count(needle)
+            assert cnt_hits == 1, f"Expected 1 WasmSandbox gate in cellphone_flashhand.ysc, got {cnt_hits}"
+            pos = raw.index(needle)
+            raw[pos:pos + len(needle)] = patched
+
+            # Verify disassembly integrity
+            y = disasm_ysc.parse_ysc(bytes(raw))
+            txt = disasm_ysc.disasm(y)
+            assert "091ED: DROP" in txt and "091EE: NOP" in txt, "Patch verification failed!"
+
+            comp = rpf.raw_deflate(bytes(raw))
+            enc = rpf.aes1_enc(comp)
+            return hdr + enc, sys_flags, gfx_flags
+    raise RuntimeError("cellphone_flashhand.ysc not found in orig RPF")
+
+
 def main():
     scratch = "/home/yran/.gemini/antigravity/brain/5e59d3f9-d812-4598-8403-ec7e6d7c3503/scratch"
+    orig_rpf = os.path.join(scratch, "script_wasm.rpf.orig")
+
     print("Compiling appcheats.ysc ...")
     ac_blob, ac_sf, ac_gf = build_appcheats()
     print(f"  appcheats.ysc OK: {len(ac_blob)} B, sys_flags={hex(ac_sf)}")
+
+    print("Patching cellphone_flashhand.ysc (unlock Cheats icon in Story Mode) ...")
+    cf_blob, cf_sf, cf_gf = patch_cellphone_flashhand(orig_rpf)
+    print(f"  cellphone_flashhand.ysc OK: {len(cf_blob)} B, sys_flags={hex(cf_sf)}")
 
     print("Compiling policia_br.ysc ...")
     pb_blob, pb_sf, pb_gf = build_policia_br()
@@ -1138,8 +1190,11 @@ def main():
 
     out_rpf = os.path.join(scratch, "script_wasm_policia.rpf")
     sz = pack_script_wasm_rpf(
-        os.path.join(scratch, "script_wasm.rpf.orig"),
-        replace_map={"appcheats.ysc": (ac_blob, ac_sf, ac_gf)},
+        orig_rpf,
+        replace_map={
+            "appcheats.ysc": (ac_blob, ac_sf, ac_gf),
+            "cellphone_flashhand.ysc": (cf_blob, cf_sf, cf_gf),
+        },
         add_map=add_map,
         out_path=out_rpf,
     )

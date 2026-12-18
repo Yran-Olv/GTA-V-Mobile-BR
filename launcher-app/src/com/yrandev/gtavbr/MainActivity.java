@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.29-br");
+        badge.setText("Yran_Dev • v1.0.30-br");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.29-br");
+        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.30-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -543,7 +543,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.29-br)")
+            .setTitle("Logs da Launcher (v1.0.30-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -1021,11 +1021,15 @@ public class MainActivity extends Activity {
                         JSONObject o = arr.getJSONObject(i);
                         String url = o.optString("download_url", "");
                         String fn = url.substring(url.lastIndexOf('/') + 1);
+                        String sz = o.optString("size", "");
+                        if (sz.isEmpty() && o.has("size_mb")) {
+                            sz = o.optDouble("size_mb", 0) + " MB";
+                        }
                         parsed.add(new ModItem(
                             o.optString("id", "mod_" + i),
                             o.optString("name", "Mod"),
                             o.optString("version", "1.0"),
-                            o.optString("size", ""),
+                            sz,
                             o.optString("description", ""),
                             url,
                             fn
@@ -1096,7 +1100,10 @@ public class MainActivity extends Activity {
                 File modsDir = new File(installDir, "mods");
                 modsDir.mkdirs();
                 File modDest = new File(modsDir, m.filename);
-                if (!modDest.exists() || modDest.length() == 0) {
+                String prevVer = getSharedPreferences("gtav_br_mods", MODE_PRIVATE).getString(m.id, "");
+                boolean needsDownload = !modDest.exists() || modDest.length() == 0
+                    || (!prevVer.isEmpty() && !prevVer.equals(m.version));
+                if (needsDownload) {
                     downloadWithProgress(m.url, modDest, m.name);
                 }
                 mainHandler.post(() -> progressLabel.setText("Instalando " + m.name + "..."));
@@ -1278,10 +1285,19 @@ public class MainActivity extends Activity {
                 fis.read(b);
             }
             JSONObject root = new JSONObject(new String(b, "UTF-8"));
-            JSONObject files = root.optJSONObject("files");
-            if (files != null && files.has(relPath)) {
-                JSONObject entry = files.getJSONObject(relPath);
-                entry.put("size", newSize);
+            JSONArray files = root.optJSONArray("files");
+            boolean updated = false;
+            if (files != null) {
+                for (int i = 0; i < files.length(); i++) {
+                    JSONArray entry = files.optJSONArray(i);
+                    if (entry != null && entry.length() >= 2 && relPath.equals(entry.optString(0))) {
+                        entry.put(1, newSize);
+                        updated = true;
+                        break;
+                    }
+                }
+            }
+            if (updated) {
                 try (FileOutputStream fos = new FileOutputStream(mf)) {
                     fos.write(root.toString().getBytes("UTF-8"));
                 }
