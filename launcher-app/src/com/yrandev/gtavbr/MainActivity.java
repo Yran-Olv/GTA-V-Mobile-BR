@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.23-br");
+        badge.setText("Yran_Dev • v1.0.29-br");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.23-br");
+        statusText.setText("Pronto para baixar ou gerenciar mods • v1.0.29-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -543,7 +543,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.23-br)")
+            .setTitle("Logs da Launcher (v1.0.29-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -1231,7 +1231,7 @@ public class MainActivity extends Activity {
                 }
             }
         } else if (lower.equals("script_wasm_policia.rpf")) {
-            File target = new File(filesRoot, "game_data/data/x64/data/script_wasm.rpf");
+            File target = new File(filesRoot, "game_data/data/x64/levels/gta5/script/script_wasm.rpf");
             if (target.getParentFile() != null) target.getParentFile().mkdirs();
             try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(downloaded));
                  FileOutputStream out = new FileOutputStream(target)) {
@@ -1239,6 +1239,7 @@ public class MainActivity extends Activity {
                 int n;
                 while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
             }
+            updateManifestEntry(filesRoot, "x64/levels/gta5/script/script_wasm.rpf", target.length());
         }
         if (m.id.equals("legenda-ptbr")) {
             patchSubtitleFrontendXml(filesRoot);
@@ -1265,6 +1266,29 @@ public class MainActivity extends Activity {
             log("patchSubtitleFrontendXml: legenda ajustada acima do FPS!");
         } catch (Exception e) {
             log("patchSubtitleFrontendXml ERRO: " + e.getMessage());
+        }
+    }
+
+    private void updateManifestEntry(File filesRoot, String relPath, long newSize) {
+        try {
+            File mf = new File(filesRoot, "game_data/data/manifest.json");
+            if (!mf.exists()) return;
+            byte[] b = new byte[(int) mf.length()];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(mf)) {
+                fis.read(b);
+            }
+            JSONObject root = new JSONObject(new String(b, "UTF-8"));
+            JSONObject files = root.optJSONObject("files");
+            if (files != null && files.has(relPath)) {
+                JSONObject entry = files.getJSONObject(relPath);
+                entry.put("size", newSize);
+                try (FileOutputStream fos = new FileOutputStream(mf)) {
+                    fos.write(root.toString().getBytes("UTF-8"));
+                }
+                log("updateManifestEntry: " + relPath + " -> " + newSize);
+            }
+        } catch (Exception e) {
+            log("updateManifestEntry ERRO: " + e.getMessage());
         }
     }
 
