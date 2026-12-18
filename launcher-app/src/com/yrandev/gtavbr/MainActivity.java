@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.46-br";
-    private static final int CURRENT_VERSION_CODE = 74;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.47-br";
+    private static final int CURRENT_VERSION_CODE = 75;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -873,7 +873,7 @@ public class MainActivity extends Activity {
             roots.add(new File(filesRoot, "game_data"));
             roots.add(filesRoot);
         }
-        String[] profileIds = {"0F74F4C4", "DEFAULT", "DFE4B567"};
+        String[] profileIds = {"0F74F4C4", "DFE3B7FD", "DEFAULT", "DFE4B567"};
         for (File r : roots) {
             File base = new File(r, "saves/userdata/Documents/Rockstar Games/GTA V");
             dirs.add(base);
@@ -896,13 +896,21 @@ public class MainActivity extends Activity {
         try {
             List<File> targets = getSaveTargetDirs(filesRoot);
             if (!force) {
-                File primaryBase = new File(filesRoot, "game_data/saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
-                File p1 = new File(primaryBase, "0F74F4C4/SGTA50015");
-                File p2 = new File(primaryBase, "DFE4B567/SGTA50015");
-                File p3 = new File(primaryBase, "DEFAULT/SGTA50015");
-                if (p1.exists() && p1.length() > 100000
-                        && p2.exists() && p2.length() > 100000
-                        && p3.exists() && p3.length() > 100000) {
+                File ext = getExternalFilesDir(null);
+                File intl = getFilesDir();
+                File extProf = new File(ext != null ? ext : filesRoot, "saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
+                File intProf = new File(intl != null ? intl : filesRoot, "saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
+                File gdProf = new File(filesRoot, "game_data/saves/userdata/Documents/Rockstar Games/GTA V/Profiles");
+                File c1 = new File(extProf, "0F74F4C4/SGTA50015");
+                File c2 = new File(extProf, "DFE3B7FD/SGTA50015");
+                File c3 = new File(intProf, "0F74F4C4/SGTA50015");
+                File c4 = new File(intProf, "DFE3B7FD/SGTA50015");
+                File c5 = new File(gdProf, "DFE3B7FD/SGTA50015");
+                if (c1.exists() && c1.length() > 100000
+                        && c2.exists() && c2.length() > 100000
+                        && c3.exists() && c3.length() > 100000
+                        && c4.exists() && c4.length() > 100000
+                        && c5.exists() && c5.length() > 100000) {
                     return;
                 }
             }
@@ -915,7 +923,7 @@ public class MainActivity extends Activity {
                 saveBytes = bos.toByteArray();
             }
             if (saveBytes.length < 10000) return;
-            String[] slotNames = {"SGTA50000", "SGTA50000.bak", "SGTA50015", "SGTA50015.bak"};
+            String[] slotNames = {"SGTA50000", "SGTA50000.bak", "SGTA50001", "SGTA50015", "SGTA50015.bak"};
             int written = 0;
             for (File dir : targets) {
                 dir.mkdirs();
@@ -2407,7 +2415,7 @@ public class MainActivity extends Activity {
                 }
 
                 ensureConfigJson(filesRoot);
-                ensureSave100Installed(filesRoot, false);
+                ensureSave100Installed(filesRoot, true);
                 patchSubtitleFrontendXml(filesRoot);
                 ensureDlcListAndManifest(filesRoot);
 
