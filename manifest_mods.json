@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.51-br",
-  "launcher_version_code": 79,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.51.apk",
-  "launcher_changelog": "Botao PM alinhado pixel-a-pixel com o tamanho, altura e espacamento dos botoes do topo (acompanha automaticamente a pe e dentro do carro) + texto PM centralizado + banner de atualizacao na tela inicial.",
+  "launcher_version": "1.0.52-br",
+  "launcher_version_code": 80,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.52.apk",
+  "launcher_changelog": "Zero conflito de botoes no mod policial (pulso duplo PageDown+PageUp bloqueado ao frear/mirar/atirar), prisao real com escolta do preso na viatura ate a Delegacia (rota GPS amarela), parceiros PM nao-letais (Taser + cessar-fogo) e botao PM alinhado pixel-a-pixel.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
@@ -30,8 +30,8 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.6.0",
-      "description": "Script nativo .ysc: Todos os 10 botoes do painel PM 100% sincronizados, Parceiro PM que entra no seu carro, Revistar Suspeito (Busca Pessoal), patrulha manual sem eventos automaticos e celular fora dos botoes no carro.",
+      "version": "1.7.0",
+      "description": "Script nativo .ysc: Zero conflito com freio/mira, prisao com escolta real na viatura ate a Delegacia (rota amarela + marcador 3D), parceiros PM com Taser nao-letal e cessar-fogo automatico ao render suspeito.",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
     },

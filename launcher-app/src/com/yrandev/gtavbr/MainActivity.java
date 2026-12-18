@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.51-br";
-    private static final int CURRENT_VERSION_CODE = 79;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.52-br";
+    private static final int CURRENT_VERSION_CODE = 80;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =

@@ -205,11 +205,13 @@ public class PoliceOverlay {
             if (keys != null) {
                 sendingPulse = true;
                 keys.add("PageDown");
-                Log.i(TAG, "sendTimedPmPulse START: PageDown " + holdMs + "ms (" + label + ")");
+                keys.add("PageUp");
+                Log.i(TAG, "sendTimedPmPulse START: PageDown+PageUp " + holdMs + "ms (" + label + ")");
                 MAIN.postDelayed(() -> {
                     try {
                         keys.remove("PageDown");
-                        Log.i(TAG, "sendTimedPmPulse END: PageDown " + holdMs + "ms (" + label + ")");
+                        keys.remove("PageUp");
+                        Log.i(TAG, "sendTimedPmPulse END: PageDown+PageUp " + holdMs + "ms (" + label + ")");
                     } catch (Throwable ignored) {}
                     MAIN.postDelayed(() -> sendingPulse = false, 80);
                 }, holdMs);
