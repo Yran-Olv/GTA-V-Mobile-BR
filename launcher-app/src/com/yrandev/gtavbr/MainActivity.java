@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_IMPORT_SAVE = 1001;
     private String installDir;
     private boolean isDownloading = false;
+    private int activeSettingsPage = 0; // 0=Presets, 1=Graficos, 2=Desempenho/HUD, 3=Saves/Sistema
     private final List<ModItem> modItems = new ArrayList<>();
     private File logFile;
 
@@ -187,7 +188,7 @@ public class MainActivity extends Activity {
         topBar.addView(flexSpacer, spLp);
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.39-br  ↗");
+        badge.setText("Yran_Dev • v1.0.40-br  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -234,7 +235,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.39-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.40-br");
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -628,7 +629,7 @@ public class MainActivity extends Activity {
             sb.append("Nenhum log gravado ainda.");
         }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Logs da Launcher (v1.0.39-br)")
+            .setTitle("Logs da Launcher (v1.0.40-br)")
             .setMessage(sb.toString())
             .setPositiveButton("FECHAR", null)
             .show();
@@ -922,238 +923,532 @@ public class MainActivity extends Activity {
         contentContainer.addView(scroll);
     }
 
+    private JSONObject loadEngineConfig(File filesRoot) {
+        JSONObject cfg = new JSONObject();
+        try {
+            File extCfg = new File(filesRoot, "config.json");
+            File intCfg = new File(getFilesDir(), "config.json");
+            File existing = extCfg.exists() ? extCfg : (intCfg.exists() ? intCfg : null);
+            if (existing != null && existing.length() > 10) {
+                byte[] b = new byte[(int) existing.length()];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(existing)) { fis.read(b); }
+                cfg = new JSONObject(new String(b, "UTF-8"));
+            }
+        } catch (Exception ignored) {}
+        return cfg;
+    }
+
+    private void saveEngineConfig(File filesRoot, JSONObject cfg) throws Exception {
+        cfg.put("game_folder_path", new File(filesRoot, "game_data").getAbsolutePath());
+        byte[] bytes = cfg.toString(2).getBytes("UTF-8");
+        try (FileOutputStream fos = new FileOutputStream(new File(filesRoot, "config.json"))) { fos.write(bytes); }
+        try (FileOutputStream fos = new FileOutputStream(new File(getFilesDir(), "config.json"))) { fos.write(bytes); }
+    }
+
+    private void writeGtaSettingsXml(File filesRoot, int texQ, int shdQ, int refQ, int envQ, int aniso, boolean ssao, double lodScale, double shadowDist) {
+        try {
+            File xmlFile = new File(filesRoot, "game_data/data/x64/data/settings.xml");
+            if (!xmlFile.exists()) return;
+            byte[] b = new byte[(int) xmlFile.length()];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(xmlFile)) { fis.read(b); }
+            String xml = new String(b, "UTF-8");
+            String soft = (envQ >= 2) ? "High" : (envQ == 1 ? "Medium" : "Low");
+            xml = xml.replaceAll("<TextureQuality value=\"[^\"]+\" />", "<TextureQuality value=\"" + texQ + "\" />")
+                     .replaceAll("<ShaderQuality value=\"[^\"]+\" />", "<ShaderQuality value=\"" + shdQ + "\" />")
+                     .replaceAll("<ReflectionQuality value=\"[^\"]+\" />", "<ReflectionQuality value=\"" + refQ + "\" />")
+                     .replaceAll("<Reflection_Resolution value=\"[^\"]+\" />", "<Reflection_Resolution value=\"" + refQ + "\" />")
+                     .replaceAll("<WaterQuality value=\"[^\"]+\" />", "<WaterQuality value=\"" + envQ + "\" />")
+                     .replaceAll("<GrassQuality value=\"[^\"]+\" />", "<GrassQuality value=\"" + envQ + "\" />")
+                     .replaceAll("<ParticleQuality value=\"[^\"]+\" />", "<ParticleQuality value=\"" + envQ + "\" />")
+                     .replaceAll("<LightingQuality value=\"[^\"]+\" />", "<LightingQuality value=\"" + envQ + "\" />")
+                     .replaceAll("<AnisotropicFiltering value=\"[^\"]+\" />", "<AnisotropicFiltering value=\"" + aniso + "\" />")
+                     .replaceAll("<SSAO value=\"[^\"]+\" />", "<SSAO value=\"" + (ssao ? "true" : "false") + "\" />")
+                     .replaceAll("<LodScale value=\"[^\"]+\" />", String.format(java.util.Locale.US, "<LodScale value=\"%.6f\" />", lodScale))
+                     .replaceAll("<Shadow_Distance value=\"[^\"]+\" />", String.format(java.util.Locale.US, "<Shadow_Distance value=\"%.6f\" />", shadowDist))
+                     .replaceAll("<Shadow_SoftShadows>[^<]+</Shadow_SoftShadows>", "<Shadow_SoftShadows>" + soft + "</Shadow_SoftShadows>")
+                     .replaceAll("<Shadow_LongShadows value=\"[^\"]+\" />", "<Shadow_LongShadows value=\"" + (envQ >= 2 ? "true" : "false") + "\" />")
+                     .replaceAll("<Shadow_Headlights value=\"[^\"]+\" />", "<Shadow_Headlights value=\"" + (envQ >= 2 ? "true" : "false") + "\" />");
+            try (FileOutputStream fos = new FileOutputStream(xmlFile)) {
+                fos.write(xml.getBytes("UTF-8"));
+            }
+            updateManifestEntry(filesRoot, "x64/data/settings.xml", xmlFile.length());
+            log("writeGtaSettingsXml: tex=" + texQ + " shd=" + shdQ + " ref=" + refQ + " env=" + envQ + " aniso=" + aniso + " ssao=" + ssao);
+        } catch (Exception e) {
+            log("writeGtaSettingsXml ERRO: " + e.getMessage());
+        }
+    }
+
+    private void applyGraphicsPreset(int preset) {
+        try {
+            File filesRoot = getExternalFilesDir(null);
+            if (filesRoot == null) filesRoot = getFilesDir();
+            ensureConfigJson(filesRoot);
+            JSONObject cfg = loadEngineConfig(filesRoot);
+            android.content.SharedPreferences engPrefs = getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE);
+            android.content.SharedPreferences brPrefs = getSharedPreferences("gtav_br_gfx", MODE_PRIVATE);
+
+            String name;
+            double scale; boolean drs, phoneGfx, phoneLod, bcHalf, taau, ssao;
+            double cas, lodScale, shadowDist;
+            int fps, texQ, shdQ, refQ, envQ, aniso;
+
+            if (preset == 0) { // BAIXO (MAX FPS)
+                name = "BAIXO (Max FPS)";
+                scale = 0.65; drs = true; phoneGfx = true; phoneLod = true; bcHalf = true; taau = false; cas = 0.4;
+                fps = 30; texQ = 0; shdQ = 0; refQ = 0; envQ = 0; aniso = 0; ssao = false; lodScale = 0.0; shadowDist = 0.4;
+            } else if (preset == 1) { // MEDIO
+                name = "MEDIO (Equilibrado)";
+                scale = 0.80; drs = true; phoneGfx = true; phoneLod = false; bcHalf = false; taau = true; cas = 0.6;
+                fps = 60; texQ = 1; shdQ = 1; refQ = 1; envQ = 0; aniso = 4; ssao = false; lodScale = 0.5; shadowDist = 0.6;
+            } else if (preset == 2) { // ALTO (QUALIDADE PC)
+                name = "ALTO (Qualidade PC)";
+                scale = 0.95; drs = false; phoneGfx = false; phoneLod = false; bcHalf = false; taau = true; cas = 0.7;
+                fps = 60; texQ = 2; shdQ = 2; refQ = 1; envQ = 1; aniso = 8; ssao = true; lodScale = 0.8; shadowDist = 0.85;
+            } else { // ULTRA (PC MAX / S25 ULTRA)
+                name = "ULTRA (PC Maximo)";
+                scale = 1.00; drs = false; phoneGfx = false; phoneLod = false; bcHalf = false; taau = true; cas = 0.85;
+                fps = 60; texQ = 2; shdQ = 2; refQ = 2; envQ = 2; aniso = 16; ssao = true; lodScale = 1.0; shadowDist = 1.0;
+            }
+
+            cfg.put("scale", scale);
+            cfg.put("drs_enabled", drs);
+            cfg.put("phone_graphics", phoneGfx);
+            cfg.put("phone_lod", phoneLod);
+            cfg.put("bc_half", bcHalf);
+            cfg.put("taau_enabled", taau);
+            cfg.put("cas_sharpness", cas);
+            cfg.put("fps_limit", fps);
+            saveEngineConfig(filesRoot, cfg);
+
+            writeGtaSettingsXml(filesRoot, texQ, shdQ, refQ, envQ, aniso, ssao, lodScale, shadowDist);
+
+            engPrefs.edit()
+                .putInt("graphics_fps_limit", fps)
+                .putBoolean("gta5_drs_enabled", drs)
+                .putBoolean("graphics_phone_graphics", phoneGfx)
+                .putBoolean("graphics_phone_lod", phoneLod)
+                .putBoolean("manual_bc_half", bcHalf)
+                .apply();
+            brPrefs.edit()
+                .putInt("preset", preset)
+                .putInt("texQ", texQ).putInt("shdQ", shdQ).putInt("refQ", refQ)
+                .putInt("envQ", envQ).putInt("aniso", aniso).putBoolean("ssao", ssao)
+                .apply();
+
+            Toast.makeText(this, "Preset aplicado: " + name + "!", Toast.LENGTH_LONG).show();
+            showSettingsTab();
+        } catch (Exception e) {
+            Toast.makeText(this, "Erro ao aplicar preset: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private TextView makeSectionHeader(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#60A5FA"));
+        tv.setTextSize(13);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setPadding(0, dp(6), 0, dp(8));
+        return tv;
+    }
+
+    private void addRowButtons(LinearLayout parent, Button... btns) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, 0, 0, dp(8));
+        for (int i = 0; i < btns.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < btns.length - 1) lp.rightMargin = dp(8);
+            row.addView(btns[i], lp);
+        }
+        parent.addView(row);
+    }
+
     private void showSettingsTab() {
         styleTab(tabHome, false);
         styleTab(tabMods, false);
         styleTab(tabSettings, true);
         contentContainer.removeAllViews();
 
+        final File filesRoot = getExternalFilesDir(null) != null ? getExternalFilesDir(null) : getFilesDir();
+        ensureConfigJson(filesRoot);
+        final JSONObject cfg = loadEngineConfig(filesRoot);
+        final android.content.SharedPreferences engPrefs = getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE);
+        final android.content.SharedPreferences brPrefs = getSharedPreferences("gtav_br_gfx", MODE_PRIVATE);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+
+        // Sub-tab navigation bar (4 clean pages!)
+        LinearLayout subTabs = new LinearLayout(this);
+        subTabs.setOrientation(LinearLayout.HORIZONTAL);
+        subTabs.setPadding(0, 0, 0, dp(10));
+        String[] subTitles = {"⚡ PRESETS", "🎨 GRAFICOS", "⚙ DESEMPENHO & HUD", "💾 SAVES & SISTEMA"};
+        for (int i = 0; i < subTitles.length; i++) {
+            final int pageIdx = i;
+            boolean active = (activeSettingsPage == i);
+            Button sb = createActionButton(
+                subTitles[i],
+                active ? "#2563EB" : "#161B22",
+                active ? "#FFFFFF" : "#9CA3AF"
+            );
+            sb.setOnClickListener(v -> {
+                activeSettingsPage = pageIdx;
+                showSettingsTab();
+            });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < subTitles.length - 1) slp.rightMargin = dp(8);
+            subTabs.addView(sb, slp);
+        }
+        outer.addView(subTabs);
+
         ScrollView scroll = new ScrollView(this);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(makeCardBg(Color.parseColor("#161B22"), Color.parseColor("#262C36"), 10));
-        panel.setPadding(dp(20), dp(18), dp(20), dp(18));
+        panel.setPadding(dp(18), dp(14), dp(18), dp(16));
 
-        TextView lbl = new TextView(this);
-        lbl.setText("Pasta de Instalacao (Jogo & Mods)");
-        lbl.setTextColor(Color.WHITE);
-        lbl.setTextSize(14);
-        lbl.setTypeface(null, Typeface.BOLD);
-        panel.addView(lbl);
+        if (activeSettingsPage == 0) {
+            // === PAGE 0: PRESETS & AUTO ===
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) am.getMemoryInfo(mi);
+            double ramGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
+            String chip = (Build.VERSION.SDK_INT >= 31) ? Build.SOC_MODEL : Build.HARDWARE;
 
-        EditText pathInput = new EditText(this);
-        pathInput.setText(installDir);
-        pathInput.setTextColor(Color.WHITE);
-        pathInput.setTextSize(12);
-        pathInput.setBackground(makeCardBg(Color.parseColor("#0D1117"), Color.parseColor("#30363D"), 6));
-        pathInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        panel.addView(pathInput);
+            TextView devCard = new TextView(this);
+            devCard.setText(String.format(java.util.Locale.US,
+                "Aparelho: %s %s  •  Chip: %s  •  RAM: %.1f GB\nStatus atual: Resolucao %d%% • Modo %s • DRS %s • WASM %d GB • %d FPS",
+                Build.MANUFACTURER, Build.MODEL, chip, ramGb,
+                Math.round(cfg.optDouble("scale", 0.8) * 100),
+                cfg.optBoolean("phone_graphics", true) ? "Mobile (Leve)" : "PC (Bonito)",
+                cfg.optBoolean("drs_enabled", true) ? "Ligado" : "Desligado",
+                cfg.optInt("android_heap_gb", 6),
+                cfg.optInt("fps_limit", 60)));
+            devCard.setTextColor(Color.parseColor("#E5E7EB"));
+            devCard.setTextSize(12);
+            devCard.setBackground(makeCardBg(Color.parseColor("#0D1117"), Color.parseColor("#30363D"), 8));
+            devCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+            LinearLayout.LayoutParams dclp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dclp.bottomMargin = dp(10);
+            panel.addView(devCard, dclp);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setPadding(0, dp(10), 0, dp(14));
+            Button autoBtn = createActionButton("★ CONFIGURACAO RECOMENDADA AUTOMATICA (DETECTA SEU CELULAR)", "#10B981", "#0A0D12");
+            autoBtn.setOnClickListener(v -> applyRecommendedSettings());
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            alp.bottomMargin = dp(12);
+            panel.addView(autoBtn, alp);
 
-        Button savePath = createActionButton("SALVAR PASTA", "#2563EB", "#FFFFFF");
-        savePath.setOnClickListener(v -> {
-            String p = pathInput.getText().toString().trim();
-            if (!p.isEmpty()) {
-                installDir = p;
-                new File(installDir, "mods").mkdirs();
-                new File(installDir, "base").mkdirs();
-                Toast.makeText(this, "Pasta atualizada!", Toast.LENGTH_SHORT).show();
-            }
-        });
-        btnRow.addView(savePath);
-        btnRow.addView(spacer(dp(8)));
+            panel.addView(makeSectionHeader("ESCOLHA RAPIDA DE QUALIDADE GRAFICA (1 CLIQUE)"));
+            int curPreset = brPrefs.getInt("preset", -1);
+            Button p0 = createActionButton("BAIXO\n(65% • Max FPS)", curPreset == 0 ? "#2563EB" : "#1F2937", "#FFFFFF");
+            p0.setOnClickListener(v -> applyGraphicsPreset(0));
+            Button p1 = createActionButton("MEDIO\n(80% • Equilibrado)", curPreset == 1 ? "#2563EB" : "#1F2937", "#FFFFFF");
+            p1.setOnClickListener(v -> applyGraphicsPreset(1));
+            Button p2 = createActionButton("ALTO\n(95% • Grafico PC)", curPreset == 2 ? "#2563EB" : "#1F2937", "#FFFFFF");
+            p2.setOnClickListener(v -> applyGraphicsPreset(2));
+            Button p3 = createActionButton("ULTRA\n(100% • PC Maximo)", curPreset == 3 ? "#7C3AED" : "#1F2937", "#FFFFFF");
+            p3.setOnClickListener(v -> applyGraphicsPreset(3));
+            addRowButtons(panel, p0, p1, p2, p3);
 
-        Button permBtn = createActionButton("PERMISSAO ARQUIVOS (ANDROID 11+)", "#374151", "#FFFFFF");
-        permBtn.setOnClickListener(v -> {
-            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } else {
-                Toast.makeText(this, "Permissao ja ativa!", Toast.LENGTH_SHORT).show();
-            }
-        });
-        btnRow.addView(permBtn);
-        btnRow.addView(spacer(dp(8)));
+            TextView tip = new TextView(this);
+            tip.setText("Dica para celulares fortes (Snapdragon 8 Gen 2/3/Elite, S24/S25 Ultra): use ALTO ou ULTRA — desliga o modo 'phone_graphics' borrado, fixa a resolucao em 95-100%, ativa SSAO, reflexos, shaders altos e Filtro Anisotropico 8x/16x!");
+            tip.setTextColor(Color.parseColor("#9CA3AF"));
+            tip.setTextSize(12);
+            tip.setPadding(0, dp(4), 0, 0);
+            panel.addView(tip);
 
-        Button updateBtn = createActionButton("VERIFICAR ATUALIZACOES", "#059669", "#FFFFFF");
-        updateBtn.setOnClickListener(v -> fetchManifestAsync());
-        btnRow.addView(updateBtn);
+        } else if (activeSettingsPage == 1) {
+            // === PAGE 1: GRAFICOS AVANCADOS ===
+            final double[] scaleVal = { cfg.optDouble("scale", 0.9) };
+            final boolean[] phoneGfxVal = { cfg.optBoolean("phone_graphics", false) };
+            final boolean[] phoneLodVal = { cfg.optBoolean("phone_lod", false) };
+            final boolean[] bcHalfVal = { cfg.optBoolean("bc_half", false) };
+            final boolean[] drsVal = { cfg.optBoolean("drs_enabled", false) };
+            final boolean[] taauVal = { cfg.optBoolean("taau_enabled", true) };
+            final double[] casVal = { cfg.optDouble("cas_sharpness", 0.7) };
 
-        panel.addView(btnRow);
+            final int[] texQ = { brPrefs.getInt("texQ", 2) };
+            final int[] shdQ = { brPrefs.getInt("shdQ", 2) };
+            final int[] refQ = { brPrefs.getInt("refQ", 1) };
+            final int[] envQ = { brPrefs.getInt("envQ", 1) };
+            final int[] aniso = { brPrefs.getInt("aniso", 8) };
+            final boolean[] ssaoVal = { brPrefs.getBoolean("ssao", true) };
+            final String[] qLbl = {"NORMAL", "ALTO", "MUITO ALTO"};
 
-        TextView engLbl = new TextView(this);
-        engLbl.setText("Controles, Graficos & Monitoramento (Motor do Jogo)");
-        engLbl.setTextColor(Color.WHITE);
-        engLbl.setTextSize(14);
-        engLbl.setTypeface(null, Typeface.BOLD);
-        engLbl.setPadding(0, dp(6), 0, dp(8));
-        panel.addView(engLbl);
+            panel.addView(makeSectionHeader("MOTOR GRAFICO & RESOLUCAO (config.json)"));
 
-        LinearLayout engRow = new LinearLayout(this);
-        engRow.setOrientation(LinearLayout.HORIZONTAL);
-        engRow.setPadding(0, 0, 0, dp(14));
+            final Button scaleBtn = createActionButton("RESOLUCAO: " + Math.round(scaleVal[0] * 100) + "%", "#1F2937", "#FFFFFF");
+            scaleBtn.setOnClickListener(v -> {
+                int pct = (int) Math.round(scaleVal[0] * 100);
+                pct = (pct < 65) ? 75 : (pct < 80 ? 85 : (pct < 90 ? 95 : (pct < 100 ? 100 : (pct < 110 ? 115 : 60))));
+                scaleVal[0] = pct / 100.0;
+                scaleBtn.setText("RESOLUCAO: " + pct + "%");
+            });
 
-        Button hudBtn = createActionButton("EDITAR LAYOUT DOS BOTOES (HUD)", "#F59E0B", "#111827");
-        hudBtn.setOnClickListener(v -> openEngineActivity("com.playgta5.launcher.controls.HudCustomizerActivity"));
-        engRow.addView(hudBtn);
-        engRow.addView(spacer(dp(8)));
+            final Button pcGfxBtn = createActionButton("MODO PC (BONITO): " + (!phoneGfxVal[0] ? "LIGADO" : "DESLIGADO"), !phoneGfxVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            pcGfxBtn.setOnClickListener(v -> {
+                phoneGfxVal[0] = !phoneGfxVal[0];
+                pcGfxBtn.setText("MODO PC (BONITO): " + (!phoneGfxVal[0] ? "LIGADO" : "DESLIGADO"));
+                pcGfxBtn.setBackground(makeCardBg(Color.parseColor(!phoneGfxVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        Button saveImportBtn = createActionButton("IMPORTAR SAVE", "#2563EB", "#FFFFFF");
-        saveImportBtn.setOnClickListener(v -> importSaveFile());
-        engRow.addView(saveImportBtn);
-        engRow.addView(spacer(dp(8)));
+            final Button lodBtn = createActionButton("DETALHE OBJETOS: " + (!phoneLodVal[0] ? "PC ALTO" : "MOBILE"), !phoneLodVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            lodBtn.setOnClickListener(v -> {
+                phoneLodVal[0] = !phoneLodVal[0];
+                lodBtn.setText("DETALHE OBJETOS: " + (!phoneLodVal[0] ? "PC ALTO" : "MOBILE"));
+                lodBtn.setBackground(makeCardBg(Color.parseColor(!phoneLodVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
+            addRowButtons(panel, scaleBtn, pcGfxBtn, lodBtn);
 
-        Button save100Btn = createActionButton("RESTAURAR SAVE 100%", "#7C3AED", "#FFFFFF");
-        save100Btn.setOnClickListener(v -> {
-            File fr = getExternalFilesDir(null);
-            if (fr == null) fr = getFilesDir();
-            ensureSave100Installed(fr, true);
-            refreshStatusCards();
-            Toast.makeText(this, "Save 100% restaurado em todos os perfis! Inicie o jogo.", Toast.LENGTH_LONG).show();
-        });
-        engRow.addView(save100Btn);
-        engRow.addView(spacer(dp(8)));
+            final Button drsBtn = createActionButton("DRS DINAMICO: " + (drsVal[0] ? "LIGADO" : "FIXO (NITIDO)"), !drsVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            drsBtn.setOnClickListener(v -> {
+                drsVal[0] = !drsVal[0];
+                drsBtn.setText("DRS DINAMICO: " + (drsVal[0] ? "LIGADO" : "FIXO (NITIDO)"));
+                drsBtn.setBackground(makeCardBg(Color.parseColor(!drsVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        Button autoBtn = createActionButton("★ CONFIG. RECOMENDADA (AUTO)", "#10B981", "#0A0D12");
-        autoBtn.setOnClickListener(v -> applyRecommendedSettings());
-        engRow.addView(autoBtn);
-        panel.addView(engRow);
+            final Button taauBtn = createActionButton("ANTI-ALIASING TAAU: " + (taauVal[0] ? "LIGADO" : "DESLIGADO"), taauVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            taauBtn.setOnClickListener(v -> {
+                taauVal[0] = !taauVal[0];
+                taauBtn.setText("ANTI-ALIASING TAAU: " + (taauVal[0] ? "LIGADO" : "DESLIGADO"));
+                taauBtn.setBackground(makeCardBg(Color.parseColor(taauVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        // 100% Native PT-BR Engine Config (config.json)
-        final File cfgFile = new File(getExternalFilesDir(null) != null ? getExternalFilesDir(null) : getFilesDir(), "config.json");
-        JSONObject tmpCfg = new JSONObject();
-        try {
-            if (cfgFile.exists()) {
-                byte[] b = new byte[(int) cfgFile.length()];
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(cfgFile)) {
-                    fis.read(b);
+            final Button casBtn = createActionButton("NITIDEZ CAS: " + Math.round(casVal[0] * 100) + "%", "#1F2937", "#FFFFFF");
+            casBtn.setOnClickListener(v -> {
+                int p = (int) Math.round(casVal[0] * 100);
+                p = (p < 30) ? 40 : (p < 60 ? 65 : (p < 80 ? 85 : (p < 95 ? 100 : 0)));
+                casVal[0] = p / 100.0;
+                casBtn.setText("NITIDEZ CAS: " + p + "%");
+            });
+
+            final Button bcBtn = createActionButton("TEXTURAS HD: " + (!bcHalfVal[0] ? "ORIGINAL" : "REDUZIDA"), !bcHalfVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            bcBtn.setOnClickListener(v -> {
+                bcHalfVal[0] = !bcHalfVal[0];
+                bcBtn.setText("TEXTURAS HD: " + (!bcHalfVal[0] ? "ORIGINAL" : "REDUZIDA"));
+                bcBtn.setBackground(makeCardBg(Color.parseColor(!bcHalfVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
+            addRowButtons(panel, drsBtn, taauBtn, casBtn, bcBtn);
+
+            panel.addView(makeSectionHeader("QUALIDADE VISUAL DO GTA V (settings.xml)"));
+
+            final Button texBtn = createActionButton("TEXTURAS: " + qLbl[texQ[0]], "#1F2937", "#FFFFFF");
+            texBtn.setOnClickListener(v -> { texQ[0] = (texQ[0] + 1) % 3; texBtn.setText("TEXTURAS: " + qLbl[texQ[0]]); });
+
+            final Button shdBtn = createActionButton("SHADERS: " + qLbl[shdQ[0]], "#1F2937", "#FFFFFF");
+            shdBtn.setOnClickListener(v -> { shdQ[0] = (shdQ[0] + 1) % 3; shdBtn.setText("SHADERS: " + qLbl[shdQ[0]]); });
+
+            final Button refBtn = createActionButton("REFLEXOS: " + qLbl[refQ[0]], "#1F2937", "#FFFFFF");
+            refBtn.setOnClickListener(v -> { refQ[0] = (refQ[0] + 1) % 3; refBtn.setText("REFLEXOS: " + qLbl[refQ[0]]); });
+            addRowButtons(panel, texBtn, shdBtn, refBtn);
+
+            final Button envBtn = createActionButton("SOMBRAS / AGUA / GRAMA: " + qLbl[envQ[0]], "#1F2937", "#FFFFFF");
+            envBtn.setOnClickListener(v -> { envQ[0] = (envQ[0] + 1) % 3; envBtn.setText("SOMBRAS / AGUA / GRAMA: " + qLbl[envQ[0]]); });
+
+            final Button anisoBtn = createActionButton("ANISOTROPICO: " + (aniso[0] == 0 ? "OFF" : aniso[0] + "X"), "#1F2937", "#FFFFFF");
+            anisoBtn.setOnClickListener(v -> {
+                aniso[0] = (aniso[0] == 0) ? 4 : (aniso[0] == 4 ? 8 : (aniso[0] == 8 ? 16 : 0));
+                anisoBtn.setText("ANISOTROPICO: " + (aniso[0] == 0 ? "OFF" : aniso[0] + "X"));
+            });
+
+            final Button ssaoBtn = createActionButton("SOMBRA SSAO: " + (ssaoVal[0] ? "LIGADO" : "DESLIGADO"), ssaoVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            ssaoBtn.setOnClickListener(v -> {
+                ssaoVal[0] = !ssaoVal[0];
+                ssaoBtn.setText("SOMBRA SSAO: " + (ssaoVal[0] ? "LIGADO" : "DESLIGADO"));
+                ssaoBtn.setBackground(makeCardBg(Color.parseColor(ssaoVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
+            addRowButtons(panel, envBtn, anisoBtn, ssaoBtn);
+
+            Button saveGfxBtn = createActionButton("APLICAR & SALVAR GRAFICOS", "#10B981", "#0A0D12");
+            saveGfxBtn.setOnClickListener(v -> {
+                try {
+                    cfg.put("scale", scaleVal[0]);
+                    cfg.put("phone_graphics", phoneGfxVal[0]);
+                    cfg.put("phone_lod", phoneLodVal[0]);
+                    cfg.put("bc_half", bcHalfVal[0]);
+                    cfg.put("drs_enabled", drsVal[0]);
+                    cfg.put("taau_enabled", taauVal[0]);
+                    cfg.put("cas_sharpness", casVal[0]);
+                    saveEngineConfig(filesRoot, cfg);
+                    double lodS = !phoneLodVal[0] ? (envQ[0] >= 2 ? 1.0 : 0.75) : 0.0;
+                    double shdD = (envQ[0] >= 2) ? 1.0 : (envQ[0] == 1 ? 0.75 : 0.5);
+                    writeGtaSettingsXml(filesRoot, texQ[0], shdQ[0], refQ[0], envQ[0], aniso[0], ssaoVal[0], lodS, shdD);
+                    engPrefs.edit()
+                        .putBoolean("gta5_drs_enabled", drsVal[0])
+                        .putBoolean("graphics_phone_graphics", phoneGfxVal[0])
+                        .putBoolean("graphics_phone_lod", phoneLodVal[0])
+                        .putBoolean("manual_bc_half", bcHalfVal[0])
+                        .apply();
+                    brPrefs.edit()
+                        .putInt("preset", -1)
+                        .putInt("texQ", texQ[0]).putInt("shdQ", shdQ[0]).putInt("refQ", refQ[0])
+                        .putInt("envQ", envQ[0]).putInt("aniso", aniso[0]).putBoolean("ssao", ssaoVal[0])
+                        .apply();
+                    Toast.makeText(this, "Graficos salvos em config.json e settings.xml!", Toast.LENGTH_LONG).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Erro ao salvar graficos: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
-                tmpCfg = new JSONObject(new String(b, "UTF-8"));
-            }
-        } catch (Exception ignored) {}
-        final JSONObject cfg = tmpCfg;
+            });
+            panel.addView(saveGfxBtn);
 
-        final android.content.SharedPreferences engPrefs = getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE);
-        final int[] fpsVal = { cfg.optInt("fps_limit", 60) };
-        final int[] heapVal = { cfg.optInt("android_heap_gb", 6) };
-        final double[] scaleVal = { cfg.optDouble("scale", 0.8) };
-        final boolean[] drsVal = { cfg.optBoolean("drs_enabled", true) };
-        final boolean[] bcHalfVal = { cfg.optBoolean("bc_half", false) };
-        final boolean[] muteVal = { cfg.optBoolean("mute", false) };
-        final boolean[] showFpsVal = { engPrefs.getBoolean("show_fps", true) };
+        } else if (activeSettingsPage == 2) {
+            // === PAGE 2: DESEMPENHO, MONITORAMENTO & CONTROLES ===
+            final int[] fpsVal = { cfg.optInt("fps_limit", 60) };
+            final int[] heapVal = { cfg.optInt("android_heap_gb", 6) };
+            final boolean[] frameGenVal = { cfg.optBoolean("frame_generation", false) };
+            final boolean[] turboVal = { engPrefs.getBoolean("snapdragon_gpu_turbo", true) };
+            final boolean[] showFpsVal = { engPrefs.getBoolean("show_fps", true) };
+            final boolean[] ramGraphVal = { engPrefs.getBoolean("ram_graph_enabled", false) };
+            final boolean[] muteVal = { cfg.optBoolean("mute", false) };
 
-        final Button fpsBtn = createActionButton("META DE FPS: " + fpsVal[0] + " FPS", "#1F2937", "#FFFFFF");
-        fpsBtn.setOnClickListener(v -> {
-            fpsVal[0] = (fpsVal[0] == 30) ? 60 : (fpsVal[0] == 60 ? 120 : 30);
-            fpsBtn.setText("META DE FPS: " + fpsVal[0] + " FPS");
-        });
+            panel.addView(makeSectionHeader("FPS, MEMORIA RAM & HARDWARE"));
 
-        final Button heapBtn = createActionButton("MEMORIA WASM: " + heapVal[0] + " GB", "#1F2937", "#FFFFFF");
-        heapBtn.setOnClickListener(v -> {
-            heapVal[0] = (heapVal[0] >= 8) ? 3 : heapVal[0] + 1;
-            heapBtn.setText("MEMORIA WASM: " + heapVal[0] + " GB");
-        });
+            final Button fpsBtn = createActionButton("META DE FPS: " + fpsVal[0] + " FPS", "#1F2937", "#FFFFFF");
+            fpsBtn.setOnClickListener(v -> {
+                fpsVal[0] = (fpsVal[0] == 30) ? 45 : (fpsVal[0] == 45 ? 60 : (fpsVal[0] == 60 ? 90 : (fpsVal[0] == 90 ? 120 : 30)));
+                fpsBtn.setText("META DE FPS: " + fpsVal[0] + " FPS");
+            });
 
-        final Button scaleBtn = createActionButton("RESOLUCAO: " + Math.round(scaleVal[0] * 100) + "%", "#1F2937", "#FFFFFF");
-        scaleBtn.setOnClickListener(v -> {
-            int pct = (int) Math.round(scaleVal[0] * 100);
-            pct = (pct <= 50) ? 70 : (pct <= 70 ? 80 : (pct <= 80 ? 100 : 50));
-            scaleVal[0] = pct / 100.0;
-            scaleBtn.setText("RESOLUCAO: " + pct + "%");
-        });
+            final Button heapBtn = createActionButton("MEMORIA WASM: " + heapVal[0] + " GB", "#1F2937", "#FFFFFF");
+            heapBtn.setOnClickListener(v -> {
+                heapVal[0] = (heapVal[0] >= 8) ? 3 : heapVal[0] + 1;
+                heapBtn.setText("MEMORIA WASM: " + heapVal[0] + " GB");
+            });
 
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setPadding(0, 0, 0, dp(8));
-        row1.addView(fpsBtn);
-        row1.addView(spacer(dp(8)));
-        row1.addView(heapBtn);
-        row1.addView(spacer(dp(8)));
-        row1.addView(scaleBtn);
-        panel.addView(row1);
+            final Button fgBtn = createActionButton("FRAME GEN: " + (frameGenVal[0] ? "LIGADO" : "DESLIGADO"), frameGenVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            fgBtn.setOnClickListener(v -> {
+                frameGenVal[0] = !frameGenVal[0];
+                fgBtn.setText("FRAME GEN: " + (frameGenVal[0] ? "LIGADO" : "DESLIGADO"));
+                fgBtn.setBackground(makeCardBg(Color.parseColor(frameGenVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
+            addRowButtons(panel, fpsBtn, heapBtn, fgBtn);
 
-        final Button drsBtn = createActionButton("DRS DINAMICO: " + (drsVal[0] ? "LIGADO" : "DESLIGADO"), drsVal[0] ? "#065F46" : "#374151", "#FFFFFF");
-        drsBtn.setOnClickListener(v -> {
-            drsVal[0] = !drsVal[0];
-            drsBtn.setText("DRS DINAMICO: " + (drsVal[0] ? "LIGADO" : "DESLIGADO"));
-            drsBtn.setBackground(makeCardBg(Color.parseColor(drsVal[0] ? "#065F46" : "#374151"), 0, 6));
-        });
+            panel.addView(makeSectionHeader("MONITORAMENTO, AUDIO & HUD"));
 
-        final Button bcBtn = createActionButton("REDUZIR TEXTURAS: " + (bcHalfVal[0] ? "LIGADO" : "DESLIGADO"), bcHalfVal[0] ? "#065F46" : "#374151", "#FFFFFF");
-        bcBtn.setOnClickListener(v -> {
-            bcHalfVal[0] = !bcHalfVal[0];
-            bcBtn.setText("REDUZIR TEXTURAS: " + (bcHalfVal[0] ? "LIGADO" : "DESLIGADO"));
-            bcBtn.setBackground(makeCardBg(Color.parseColor(bcHalfVal[0] ? "#065F46" : "#374151"), 0, 6));
-        });
+            final Button showFpsBtn = createActionButton("FPS & TEMP: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"), showFpsVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            showFpsBtn.setOnClickListener(v -> {
+                showFpsVal[0] = !showFpsVal[0];
+                showFpsBtn.setText("FPS & TEMP: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"));
+                showFpsBtn.setBackground(makeCardBg(Color.parseColor(showFpsVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        final Button muteBtn = createActionButton("SOM DO JOGO: " + (muteVal[0] ? "MUDO" : "ATIVO"), muteVal[0] ? "#7F1D1D" : "#065F46", "#FFFFFF");
-        muteBtn.setOnClickListener(v -> {
-            muteVal[0] = !muteVal[0];
-            muteBtn.setText("SOM DO JOGO: " + (muteVal[0] ? "MUDO" : "ATIVO"));
-            muteBtn.setBackground(makeCardBg(Color.parseColor(muteVal[0] ? "#7F1D1D" : "#065F46"), 0, 6));
-        });
+            final Button ramBtn = createActionButton("GRAFICO RAM: " + (ramGraphVal[0] ? "LIGADO" : "DESLIGADO"), ramGraphVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            ramBtn.setOnClickListener(v -> {
+                ramGraphVal[0] = !ramGraphVal[0];
+                ramBtn.setText("GRAFICO RAM: " + (ramGraphVal[0] ? "LIGADO" : "DESLIGADO"));
+                ramBtn.setBackground(makeCardBg(Color.parseColor(ramGraphVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        final Button showFpsBtn = createActionButton("MOSTRAR FPS: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"), showFpsVal[0] ? "#065F46" : "#374151", "#FFFFFF");
-        showFpsBtn.setOnClickListener(v -> {
-            showFpsVal[0] = !showFpsVal[0];
-            showFpsBtn.setText("MOSTRAR FPS: " + (showFpsVal[0] ? "LIGADO" : "DESLIGADO"));
-            showFpsBtn.setBackground(makeCardBg(Color.parseColor(showFpsVal[0] ? "#065F46" : "#374151"), 0, 6));
-        });
+            final Button turboBtn = createActionButton("GPU TURBO: " + (turboVal[0] ? "LIGADO" : "DESLIGADO"), turboVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            turboBtn.setOnClickListener(v -> {
+                turboVal[0] = !turboVal[0];
+                turboBtn.setText("GPU TURBO: " + (turboVal[0] ? "LIGADO" : "DESLIGADO"));
+                turboBtn.setBackground(makeCardBg(Color.parseColor(turboVal[0] ? "#065F46" : "#374151"), 0, 6));
+            });
 
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setPadding(0, 0, 0, dp(10));
-        row2.addView(drsBtn);
-        row2.addView(spacer(dp(8)));
-        row2.addView(bcBtn);
-        row2.addView(spacer(dp(8)));
-        row2.addView(muteBtn);
-        row2.addView(spacer(dp(8)));
-        row2.addView(showFpsBtn);
-        panel.addView(row2);
+            final Button muteBtn = createActionButton("SOM: " + (muteVal[0] ? "MUDO" : "ATIVO"), muteVal[0] ? "#7F1D1D" : "#065F46", "#FFFFFF");
+            muteBtn.setOnClickListener(v -> {
+                muteVal[0] = !muteVal[0];
+                muteBtn.setText("SOM: " + (muteVal[0] ? "MUDO" : "ATIVO"));
+                muteBtn.setBackground(makeCardBg(Color.parseColor(muteVal[0] ? "#7F1D1D" : "#065F46"), 0, 6));
+            });
+            addRowButtons(panel, showFpsBtn, ramBtn, turboBtn, muteBtn);
 
-        Button saveCfgBtn = createActionButton("SALVAR CONFIGURACOES DO JOGO", "#10B981", "#0A0D12");
-        saveCfgBtn.setOnClickListener(v -> {
-            try {
-                cfg.put("fps_limit", fpsVal[0]);
-                cfg.put("android_heap_gb", heapVal[0]);
-                cfg.put("scale", scaleVal[0]);
-                cfg.put("drs_enabled", drsVal[0]);
-                cfg.put("bc_half", bcHalfVal[0]);
-                cfg.put("mute", muteVal[0]);
-                engPrefs.edit()
-                    .putBoolean("show_fps", showFpsVal[0])
-                    .putInt("graphics_fps_limit", fpsVal[0])
-                    .putInt("graphics_heap_gb", heapVal[0])
-                    .putBoolean("gta5_drs_enabled", drsVal[0])
-                    .apply();
-                byte[] cfgBytes = cfg.toString(2).getBytes("UTF-8");
-                try (FileOutputStream fos = new FileOutputStream(cfgFile)) {
-                    fos.write(cfgBytes);
+            Button hudBtn = createActionButton("EDITAR LAYOUT DOS BOTOES (HUD)", "#F59E0B", "#111827");
+            hudBtn.setOnClickListener(v -> openEngineActivity("com.playgta5.launcher.controls.HudCustomizerActivity"));
+
+            Button savePerfBtn = createActionButton("SALVAR DESEMPENHO & AUDIO", "#10B981", "#0A0D12");
+            savePerfBtn.setOnClickListener(v -> {
+                try {
+                    cfg.put("fps_limit", fpsVal[0]);
+                    cfg.put("android_heap_gb", heapVal[0]);
+                    cfg.put("frame_generation", frameGenVal[0]);
+                    cfg.put("mute", muteVal[0]);
+                    saveEngineConfig(filesRoot, cfg);
+                    engPrefs.edit()
+                        .putInt("graphics_fps_limit", fpsVal[0])
+                        .putInt("graphics_heap_gb", heapVal[0])
+                        .putBoolean("graphics_frame_generation", frameGenVal[0])
+                        .putBoolean("snapdragon_gpu_turbo", turboVal[0])
+                        .putBoolean("show_fps", showFpsVal[0])
+                        .putBoolean("ram_graph_enabled", ramGraphVal[0])
+                        .apply();
+                    Toast.makeText(this, "Desempenho e monitoramento salvos!", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Erro ao salvar: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
-                File intCfgFile = new File(getFilesDir(), "config.json");
-                try (FileOutputStream fos = new FileOutputStream(intCfgFile)) {
-                    fos.write(cfgBytes);
-                }
-                Toast.makeText(this, "Configuracoes salvas em config.json!", Toast.LENGTH_SHORT).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "Erro ao salvar: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
-        });
-        panel.addView(saveCfgBtn);
+            });
+            addRowButtons(panel, hudBtn, savePerfBtn);
 
-        TextView credits = new TextView(this);
-        credits.setText("Creditos: Yran_Dev | Projeto Open Source (github.com/Yran-Olv/GTA-V-Mobile-BR)\nHospedagem gratuita: Hugging Face (yranolv/GTA-V-Mobile-BR)");
-        credits.setTextColor(Color.parseColor("#9CA3AF"));
-        credits.setTextSize(12);
-        panel.addView(credits);
+        } else {
+            // === PAGE 3: SAVES & SISTEMA ===
+            panel.addView(makeSectionHeader("GERENCIAMENTO DE SAVES (100% LIBERADO)"));
+            Button saveImportBtn = createActionButton("IMPORTAR SAVE (.SGTA5)", "#2563EB", "#FFFFFF");
+            saveImportBtn.setOnClickListener(v -> importSaveFile());
+            Button save100Btn = createActionButton("RESTAURAR SAVE 100% EMBUTIDO", "#7C3AED", "#FFFFFF");
+            save100Btn.setOnClickListener(v -> {
+                ensureSave100Installed(filesRoot, true);
+                refreshStatusCards();
+                Toast.makeText(this, "Save 100% restaurado em todos os perfis!", Toast.LENGTH_LONG).show();
+            });
+            addRowButtons(panel, saveImportBtn, save100Btn);
+
+            panel.addView(makeSectionHeader("PASTA DE INSTALACAO & PERMISSOES"));
+            EditText pathInput = new EditText(this);
+            pathInput.setText(installDir);
+            pathInput.setTextColor(Color.WHITE);
+            pathInput.setTextSize(12);
+            pathInput.setBackground(makeCardBg(Color.parseColor("#0D1117"), Color.parseColor("#30363D"), 6));
+            pathInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+            LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            pilp.bottomMargin = dp(8);
+            panel.addView(pathInput, pilp);
+
+            Button savePath = createActionButton("SALVAR PASTA", "#2563EB", "#FFFFFF");
+            savePath.setOnClickListener(v -> {
+                String p = pathInput.getText().toString().trim();
+                if (!p.isEmpty()) {
+                    installDir = p;
+                    new File(installDir, "mods").mkdirs();
+                    new File(installDir, "base").mkdirs();
+                    Toast.makeText(this, "Pasta atualizada!", Toast.LENGTH_SHORT).show();
+                }
+            });
+            Button permBtn = createActionButton("PERMISSAO ARQUIVOS", "#374151", "#FFFFFF");
+            permBtn.setOnClickListener(v -> {
+                if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                } else {
+                    Toast.makeText(this, "Permissao ja ativa!", Toast.LENGTH_SHORT).show();
+                }
+            });
+            Button updateBtn = createActionButton("ATUALIZAR CATALOGO", "#059669", "#FFFFFF");
+            updateBtn.setOnClickListener(v -> fetchManifestAsync());
+            addRowButtons(panel, savePath, permBtn, updateBtn);
+
+            TextView credits = new TextView(this);
+            credits.setText("Creditos: Yran_Dev • Open Source (toque para abrir GitHub)\nhttps://github.com/Yran-Olv/GTA-V-Mobile-BR");
+            credits.setTextColor(Color.parseColor("#60A5FA"));
+            credits.setTextSize(12);
+            credits.setPadding(0, dp(8), 0, 0);
+            credits.setClickable(true);
+            credits.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yran-Olv/GTA-V-Mobile-BR")));
+                } catch (Exception ignored) {}
+            });
+            panel.addView(credits);
+        }
 
         scroll.addView(panel);
-        contentContainer.addView(scroll);
+        outer.addView(scroll, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        contentContainer.addView(outer);
     }
 
     private void fetchManifestAsync() {
@@ -1532,26 +1827,30 @@ public class MainActivity extends Activity {
                 chip = Build.SOC_MODEL + " (" + Build.HARDWARE + ")";
             }
 
-            int recHeap;
-            int recFps;
+            int recHeap, recFps, recPreset;
             double recScale;
-            boolean recBcHalf;
-            String tier;
+            boolean recBcHalf, recPhoneGfx, recPhoneLod, recDrs;
+            String tier, presetLabel;
             if (ramGb >= 14.5) {
                 tier = "Ultra Flagship (16 GB+ RAM)";
                 recHeap = 8; recFps = 60; recScale = 1.0; recBcHalf = false;
+                recPhoneGfx = false; recPhoneLod = false; recDrs = false; recPreset = 3; presetLabel = "ULTRA (PC Maximo)";
             } else if (ramGb >= 10.5) {
                 tier = "Flagship (12 GB RAM)";
-                recHeap = 6; recFps = 60; recScale = 0.9; recBcHalf = false;
+                recHeap = 7; recFps = 60; recScale = 1.0; recBcHalf = false;
+                recPhoneGfx = false; recPhoneLod = false; recDrs = false; recPreset = 3; presetLabel = "ULTRA / ALTO (PC)";
             } else if (ramGb >= 7.2) {
                 tier = "Alto Desempenho (8 GB RAM)";
-                recHeap = 5; recFps = 60; recScale = 0.8; recBcHalf = false;
+                recHeap = 5; recFps = 60; recScale = 0.90; recBcHalf = false;
+                recPhoneGfx = false; recPhoneLod = false; recDrs = true; recPreset = 2; presetLabel = "ALTO (Qualidade PC)";
             } else if (ramGb >= 5.2) {
                 tier = "Intermediario (6 GB RAM)";
-                recHeap = 4; recFps = 30; recScale = 0.7; recBcHalf = true;
+                recHeap = 4; recFps = 45; recScale = 0.75; recBcHalf = false;
+                recPhoneGfx = true; recPhoneLod = false; recDrs = true; recPreset = 1; presetLabel = "MEDIO (Equilibrado)";
             } else {
                 tier = "Entrada (4 GB RAM)";
-                recHeap = 3; recFps = 30; recScale = 0.55; recBcHalf = true;
+                recHeap = 3; recFps = 30; recScale = 0.60; recBcHalf = true;
+                recPhoneGfx = true; recPhoneLod = true; recDrs = true; recPreset = 0; presetLabel = "BAIXO (Max FPS)";
             }
 
             String hudPreset;
@@ -1569,28 +1868,25 @@ public class MainActivity extends Activity {
 
             File filesRoot = getExternalFilesDir(null);
             if (filesRoot == null) filesRoot = getFilesDir();
-            ensureConfigJson(filesRoot);
-
-            File extCfg = new File(filesRoot, "config.json");
-            File intCfg = new File(getFilesDir(), "config.json");
-            byte[] old = new byte[(int) extCfg.length()];
-            try (java.io.FileInputStream fis = new java.io.FileInputStream(extCfg)) { fis.read(old); }
-            JSONObject cfg = new JSONObject(new String(old, "UTF-8"));
+            applyGraphicsPreset(recPreset);
+            JSONObject cfg = loadEngineConfig(filesRoot);
             cfg.put("android_heap_gb", recHeap);
             cfg.put("fps_limit", recFps);
             cfg.put("scale", recScale);
-            cfg.put("drs_enabled", true);
+            cfg.put("drs_enabled", recDrs);
+            cfg.put("phone_graphics", recPhoneGfx);
+            cfg.put("phone_lod", recPhoneLod);
             cfg.put("bc_half", recBcHalf);
-            byte[] outBytes = cfg.toString(2).getBytes("UTF-8");
-            try (FileOutputStream fos = new FileOutputStream(extCfg)) { fos.write(outBytes); }
-            try (FileOutputStream fos = new FileOutputStream(intCfg)) { fos.write(outBytes); }
+            saveEngineConfig(filesRoot, cfg);
 
             getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE).edit()
                 .putString("gta5_hud_preset", hudPreset)
                 .putFloat("touch_hud_global_scale", hudScale)
                 .putInt("graphics_fps_limit", recFps)
                 .putInt("graphics_heap_gb", recHeap)
-                .putBoolean("gta5_drs_enabled", true)
+                .putBoolean("gta5_drs_enabled", recDrs)
+                .putBoolean("graphics_phone_graphics", recPhoneGfx)
+                .putBoolean("graphics_phone_lod", recPhoneLod)
                 .apply();
 
             showSettingsTab();
@@ -1599,11 +1895,11 @@ public class MainActivity extends Activity {
                 + "Chipset: " + chip + "\n"
                 + String.format(java.util.Locale.US, "RAM Total: %.1f GB (%s)\n", ramGb, tier)
                 + String.format(java.util.Locale.US, "Tela: %.1f\" (%dx%d, sw%ddp)\n\n", diagIn, dm.widthPixels, dm.heightPixels, swDp)
-                + "Ajustes aplicados automaticamente:\n"
-                + "• Memoria WASM: " + recHeap + " GB\n"
-                + "• Meta de FPS: " + recFps + " FPS\n"
-                + "• Resolucao Interna: " + Math.round(recScale * 100) + "% (DRS Ligado)\n"
-                + "• Reduzir Texturas: " + (recBcHalf ? "Ligado" : "Desligado") + "\n"
+                + "Preset aplicado: " + presetLabel + "\n"
+                + "• Modo Grafico PC (sem phone_graphics): " + (!recPhoneGfx ? "LIGADO" : "Desligado") + "\n"
+                + "• Memoria WASM: " + recHeap + " GB | Meta: " + recFps + " FPS\n"
+                + "• Resolucao: " + Math.round(recScale * 100) + "% (" + (recDrs ? "DRS Ligado" : "Fixa Nitida") + ")\n"
+                + "• Texturas/Shaders/Anisotropico/SSAO: ajustados em settings.xml\n"
                 + "• Layout HUD: " + hudPreset + " (Escala " + Math.round(hudScale * 100) + "%)";
 
             new android.app.AlertDialog.Builder(this)
