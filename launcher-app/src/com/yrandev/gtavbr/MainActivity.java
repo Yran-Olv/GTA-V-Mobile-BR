@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.47-br";
-    private static final int CURRENT_VERSION_CODE = 75;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.48-br";
+    private static final int CURRENT_VERSION_CODE = 76;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
     private TextView dlHeaderPctView, dlLiveSpeedView, dlErrorTextView;
     private ProgressBar dlDetailProgressBar;
     private View dlErrorBox;
-    private final TextView[] dlStepIconViews = new TextView[5];
+    private final android.widget.ImageView[] dlStepIconViews = new android.widget.ImageView[5];
     private final TextView[] dlStepDescViews = new TextView[5];
     private final TextView[] dlPartChipViews = new TextView[BASE_PARTS_COUNT];
 
@@ -323,7 +323,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
         topBar.addView(flexSpacer, spLp);
 
-        btnApkUpdate = createActionButton("⬆ ATUALIZAR APK", "#10B981", "#0A0D12");
+        btnApkUpdate = createActionButton("ATUALIZAR APK", "#10B981", "#0A0D12");
+        UiIcons.setLeft(btnApkUpdate, UiIcons.UPDATE, 15, Color.parseColor("#0A0D12"));
         btnApkUpdate.setVisibility(View.GONE);
         btnApkUpdate.setPadding(dp(12), dp(6), dp(12), dp(6));
         btnApkUpdate.setOnClickListener(v -> showApkUpdateDialog(true));
@@ -331,12 +332,14 @@ public class MainActivity extends Activity {
         topBar.addView(spacer(dp(8)));
 
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v" + CURRENT_LAUNCHER_VERSION + "  ↗");
+        badge.setText("Yran_Dev • v" + CURRENT_LAUNCHER_VERSION);
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
+        badge.setGravity(Gravity.CENTER_VERTICAL);
+        UiIcons.setRight(badge, UiIcons.LINK, 13, Color.parseColor("#F59E0B"));
         badge.setBackground(makeCardBg(Color.parseColor("#161B22"), Color.parseColor("#30363D"), 20));
-        badge.setPadding(dp(14), dp(6), dp(14), dp(6));
+        badge.setPadding(dp(14), dp(6), dp(12), dp(6));
         badge.setClickable(true);
         badge.setOnClickListener(v -> {
             try {
@@ -385,21 +388,25 @@ public class MainActivity extends Activity {
         actionBar.addView(statusText, stLp);
 
         Button btnLogs = createActionButton("LOGS", "#1F2937", "#F59E0B");
+        UiIcons.setLeft(btnLogs, UiIcons.LOGS, 14, Color.parseColor("#F59E0B"));
         btnLogs.setOnClickListener(v -> showLogsDialog());
         actionBar.addView(btnLogs);
         actionBar.addView(spacer(dp(8)));
 
         Button btnCfg = createActionButton("CONFIGURACOES", "#1F2937", "#E5E7EB");
+        UiIcons.setLeft(btnCfg, UiIcons.GEAR, 14, Color.parseColor("#E5E7EB"));
         btnCfg.setOnClickListener(v -> showSettingsTab());
         actionBar.addView(btnCfg);
         actionBar.addView(spacer(dp(8)));
 
         Button btnExit = createActionButton("SAIR", "#1F2937", "#E5E7EB");
+        UiIcons.setLeft(btnExit, UiIcons.EXIT, 14, Color.parseColor("#E5E7EB"));
         btnExit.setOnClickListener(v -> finish());
         actionBar.addView(btnExit);
         actionBar.addView(spacer(dp(8)));
 
-        btnMainAction = createActionButton("▶  BAIXAR JOGO", "#F59E0B", "#111827");
+        btnMainAction = createActionButton("BAIXAR JOGO", "#F59E0B", "#111827");
+        UiIcons.setLeft(btnMainAction, UiIcons.DOWNLOAD, 16, Color.parseColor("#111827"));
         btnMainAction.setOnClickListener(v -> startBaseDownload());
         actionBar.addView(btnMainAction);
 
@@ -670,14 +677,12 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(5);
 
-            TextView icon = new TextView(this);
-            icon.setText("○");
-            icon.setTextSize(14);
-            icon.setTypeface(null, Typeface.BOLD);
-            icon.setGravity(Gravity.CENTER);
-            icon.setPadding(0, 0, dp(10), 0);
+            android.widget.ImageView icon = new android.widget.ImageView(this);
+            icon.setImageDrawable(UiIcons.make(this, UiIcons.PENDING, 18, Color.parseColor("#6B7280")));
             dlStepIconViews[i] = icon;
-            row.addView(icon, new LinearLayout.LayoutParams(dp(26), LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(dp(20), dp(20));
+            iclp.rightMargin = dp(10);
+            row.addView(icon, iclp);
 
             LinearLayout txtCol = new LinearLayout(this);
             txtCol.setOrientation(LinearLayout.VERTICAL);
@@ -734,7 +739,8 @@ public class MainActivity extends Activity {
         dlErrorTextView.setTypeface(null, Typeface.BOLD);
         errBox.addView(dlErrorTextView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button retryInside = createActionButton("↻  TENTAR NOVAMENTE", "#EF4444", "#FFFFFF");
+        Button retryInside = createActionButton("TENTAR NOVAMENTE", "#EF4444", "#FFFFFF");
+        UiIcons.setLeft(retryInside, UiIcons.RETRY, 15, Color.WHITE);
         retryInside.setOnClickListener(v -> startBaseDownload());
         LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -770,17 +776,13 @@ public class MainActivity extends Activity {
                 int stepNum = i + 1;
                 if (dlStepIconViews[i] != null) {
                     if (installHasError && installStage == stepNum) {
-                        dlStepIconViews[i].setText("✕");
-                        dlStepIconViews[i].setTextColor(Color.parseColor("#F87171"));
+                        dlStepIconViews[i].setImageDrawable(UiIcons.make(this, UiIcons.CLOSE, 18, Color.parseColor("#F87171")));
                     } else if (installStage > stepNum || (installStage == 5 && stepNum == 5)) {
-                        dlStepIconViews[i].setText("✓");
-                        dlStepIconViews[i].setTextColor(Color.parseColor("#34D399"));
+                        dlStepIconViews[i].setImageDrawable(UiIcons.make(this, UiIcons.CHECK, 18, Color.parseColor("#34D399")));
                     } else if (installStage == stepNum) {
-                        dlStepIconViews[i].setText("⟳");
-                        dlStepIconViews[i].setTextColor(Color.parseColor("#FBBF24"));
+                        dlStepIconViews[i].setImageDrawable(UiIcons.make(this, UiIcons.RETRY, 18, Color.parseColor("#FBBF24")));
                     } else {
-                        dlStepIconViews[i].setText("○");
-                        dlStepIconViews[i].setTextColor(Color.parseColor("#6B7280"));
+                        dlStepIconViews[i].setImageDrawable(UiIcons.make(this, UiIcons.PENDING, 18, Color.parseColor("#6B7280")));
                     }
                 }
                 if (dlStepDescViews[i] != null) {
@@ -795,7 +797,7 @@ public class MainActivity extends Activity {
                 if (chip == null) continue;
                 int st = partStatus[p];
                 if (st == 2) {
-                    chip.setText("P" + (p + 1) + " ✓");
+                    chip.setText("P" + (p + 1) + " OK");
                     chip.setTextColor(Color.parseColor("#D1FAE5"));
                     chip.setBackground(makeCardBg(Color.parseColor("#065F46"), Color.parseColor("#10B981"), 5));
                 } else if (st == 1) {
@@ -803,7 +805,7 @@ public class MainActivity extends Activity {
                     chip.setTextColor(Color.parseColor("#111827"));
                     chip.setBackground(makeCardBg(Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A"), 5));
                 } else if (st == 3) {
-                    chip.setText("P" + (p + 1) + " ✕");
+                    chip.setText("P" + (p + 1) + " ERRO");
                     chip.setTextColor(Color.WHITE);
                     chip.setBackground(makeCardBg(Color.parseColor("#991B1B"), Color.parseColor("#F87171"), 5));
                 } else {
@@ -986,7 +988,8 @@ public class MainActivity extends Activity {
         }
         if (btnApkUpdate != null) {
             if (apkUpdateAvailable && !remoteApkVersion.isEmpty()) {
-                btnApkUpdate.setText(isUpdatingApk ? "⏳ ATUALIZANDO..." : ("⬆ ATUALIZAR APK (v" + remoteApkVersion + ")"));
+                btnApkUpdate.setText(isUpdatingApk ? "ATUALIZANDO..." : ("ATUALIZAR APK (v" + remoteApkVersion + ")"));
+                UiIcons.setLeft(btnApkUpdate, isUpdatingApk ? UiIcons.WAIT : UiIcons.UPDATE, 15, Color.parseColor("#0A0D12"));
                 btnApkUpdate.setEnabled(!isUpdatingApk);
                 btnApkUpdate.setVisibility(View.VISIBLE);
             } else {
@@ -995,33 +998,38 @@ public class MainActivity extends Activity {
         }
         if (btnMainAction != null) {
             if (isDownloading) {
-                btnMainAction.setText("⏳  AGUARDE...");
+                btnMainAction.setText("AGUARDE...");
                 btnMainAction.setEnabled(false);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#374151"), Color.parseColor("#F59E0B"), 6));
                 btnMainAction.setTextColor(Color.parseColor("#FBBF24"));
+                UiIcons.setLeft(btnMainAction, UiIcons.WAIT, 16, Color.parseColor("#FBBF24"));
             } else if (installHasError) {
-                btnMainAction.setText("↻  TENTAR NOVAMENTE");
+                btnMainAction.setText("TENTAR NOVAMENTE");
                 btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#DC2626"), 0, 6));
                 btnMainAction.setTextColor(Color.WHITE);
+                UiIcons.setLeft(btnMainAction, UiIcons.RETRY, 16, Color.WHITE);
                 btnMainAction.setOnClickListener(v -> startBaseDownload());
             } else if (extracted) {
-                btnMainAction.setText("▶  JOGAR");
+                btnMainAction.setText("JOGAR");
                 btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#10B981"), 0, 6));
                 btnMainAction.setTextColor(Color.parseColor("#0A0D12"));
+                UiIcons.setLeft(btnMainAction, UiIcons.PLAY, 16, Color.parseColor("#0A0D12"));
                 btnMainAction.setOnClickListener(v -> launchGame());
             } else if (baseOk) {
-                btnMainAction.setText("▶  EXTRAIR E JOGAR");
+                btnMainAction.setText("EXTRAIR E JOGAR");
                 btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#10B981"), 0, 6));
                 btnMainAction.setTextColor(Color.parseColor("#0A0D12"));
+                UiIcons.setLeft(btnMainAction, UiIcons.PLAY, 16, Color.parseColor("#0A0D12"));
                 btnMainAction.setOnClickListener(v -> startBaseDownload());
             } else {
-                btnMainAction.setText("▶  BAIXAR JOGO");
+                btnMainAction.setText("BAIXAR JOGO");
                 btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#F59E0B"), 0, 6));
                 btnMainAction.setTextColor(Color.parseColor("#111827"));
+                UiIcons.setLeft(btnMainAction, UiIcons.DOWNLOAD, 16, Color.parseColor("#111827"));
                 btnMainAction.setOnClickListener(v -> startBaseDownload());
             }
         }
@@ -1403,10 +1411,13 @@ public class MainActivity extends Activity {
             boolean isInstalled = exists && !installedVer.isEmpty();
             boolean hasUpdate = isInstalled && !installedVer.equals(m.version);
             Button dlBtn = createActionButton(
-                hasUpdate ? "ATUALIZAR" : (isInstalled ? "INSTALADO ✓" : (exists ? "INSTALAR" : "BAIXAR")),
+                hasUpdate ? "ATUALIZAR" : (isInstalled ? "INSTALADO" : (exists ? "INSTALAR" : "BAIXAR")),
                 hasUpdate ? "#F59E0B" : (isInstalled ? "#065F46" : (exists ? "#D97706" : "#2563EB")),
                 hasUpdate ? "#111827" : "#FFFFFF"
             );
+            UiIcons.setLeft(dlBtn,
+                hasUpdate ? UiIcons.UPDATE : (isInstalled ? UiIcons.CHECK : UiIcons.DOWNLOAD),
+                14, Color.parseColor(hasUpdate ? "#111827" : "#FFFFFF"));
             dlBtn.setOnClickListener(v -> downloadMod(m, dlBtn));
             card.addView(dlBtn);
 
@@ -1599,15 +1610,18 @@ public class MainActivity extends Activity {
         LinearLayout subTabs = new LinearLayout(this);
         subTabs.setOrientation(LinearLayout.HORIZONTAL);
         subTabs.setPadding(0, 0, 0, dp(10));
-        String[] subTitles = {"⚡ PRESETS", "🎨 GRAFICOS", "⚙ DESEMPENHO & HUD", "💾 SAVES & SISTEMA"};
+        String[] subTitles = {"PRESETS", "GRAFICOS", "DESEMPENHO & HUD", "SAVES & SISTEMA"};
+        int[] subIcons = {UiIcons.BOLT, UiIcons.DISPLAY, UiIcons.SLIDERS, UiIcons.STORAGE};
         for (int i = 0; i < subTitles.length; i++) {
             final int pageIdx = i;
             boolean active = (activeSettingsPage == i);
+            int txtColor = Color.parseColor(active ? "#FFFFFF" : "#9CA3AF");
             Button sb = createActionButton(
                 subTitles[i],
                 active ? "#2563EB" : "#161B22",
                 active ? "#FFFFFF" : "#9CA3AF"
             );
+            UiIcons.setLeft(sb, subIcons[i], 15, txtColor);
             sb.setOnClickListener(v -> {
                 activeSettingsPage = pageIdx;
                 showSettingsTab();
@@ -1650,7 +1664,8 @@ public class MainActivity extends Activity {
             dclp.bottomMargin = dp(10);
             panel.addView(devCard, dclp);
 
-            Button autoBtn = createActionButton("★ CONFIGURACAO RECOMENDADA AUTOMATICA (DETECTA SEU CELULAR)", "#10B981", "#0A0D12");
+            Button autoBtn = createActionButton("CONFIGURACAO RECOMENDADA AUTOMATICA (DETECTA SEU CELULAR)", "#10B981", "#0A0D12");
+            UiIcons.setLeft(autoBtn, UiIcons.AUTO, 16, Color.parseColor("#0A0D12"));
             autoBtn.setOnClickListener(v -> applyRecommendedSettings(false));
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1955,7 +1970,7 @@ public class MainActivity extends Activity {
             TextView apkStatusTv = new TextView(this);
             apkStatusTv.setText(apkUpdateAvailable
                 ? ("Versao atual: v" + CURRENT_LAUNCHER_VERSION + "  •  NOVA VERSAO DISPONIVEL: v" + remoteApkVersion + "!")
-                : ("Versao instalada: v" + CURRENT_LAUNCHER_VERSION + " (code " + CURRENT_VERSION_CODE + ")  •  Atualizado ✓"));
+                : ("Versao instalada: v" + CURRENT_LAUNCHER_VERSION + " (code " + CURRENT_VERSION_CODE + ")  •  Atualizado"));
             apkStatusTv.setTextColor(Color.parseColor(apkUpdateAvailable ? "#34D399" : "#D1D5DB"));
             apkStatusTv.setTextSize(12);
             apkStatusTv.setPadding(0, 0, 0, dp(6));
@@ -1964,9 +1979,11 @@ public class MainActivity extends Activity {
             Button checkApkBtn = createActionButton("VERIFICAR ATUALIZACAO APK", "#2563EB", "#FFFFFF");
             checkApkBtn.setOnClickListener(v -> fetchManifestAsync(true));
             Button installApkBtn = createActionButton(
-                apkUpdateAvailable ? ("⬆ INSTALAR v" + remoteApkVersion) : "ATUALIZAR APK AGORA",
+                apkUpdateAvailable ? ("INSTALAR v" + remoteApkVersion) : "ATUALIZAR APK AGORA",
                 apkUpdateAvailable ? "#10B981" : "#374151",
                 apkUpdateAvailable ? "#0A0D12" : "#E5E7EB");
+            UiIcons.setLeft(installApkBtn, UiIcons.UPDATE, 15,
+                Color.parseColor(apkUpdateAvailable ? "#0A0D12" : "#E5E7EB"));
             installApkBtn.setOnClickListener(v -> {
                 if (apkUpdateAvailable && !remoteApkUrl.isEmpty()) {
                     showApkUpdateDialog(true);
@@ -2025,7 +2042,7 @@ public class MainActivity extends Activity {
         }
         executor.execute(() -> {
             try {
-                String jsonStr = downloadText(MANIFEST_URL);
+                String jsonStr = downloadText(MANIFEST_URL + "?t=" + System.currentTimeMillis());
                 JSONObject root = new JSONObject(jsonStr);
 
                 final String rVer = root.optString("launcher_version", "").trim();
@@ -2118,7 +2135,8 @@ public class MainActivity extends Activity {
             + "Novidades:\n" + remoteApkChangelog + "\n\n"
             + "Deseja baixar e instalar a atualizacao agora pela propria launcher?";
         new android.app.AlertDialog.Builder(this)
-            .setTitle("⬆ Atualizacao da Launcher Disponivel!")
+            .setTitle("Atualizacao da Launcher Disponivel")
+            .setIcon(UiIcons.make(this, UiIcons.UPDATE, 22, Color.parseColor("#10B981")))
             .setMessage(msg)
             .setPositiveButton("ATUALIZAR AGORA", (d, w) -> startApkUpdateDownload())
             .setNegativeButton("DEPOIS", null)
@@ -2508,7 +2526,8 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     isDownloading = false;
                     btn.setEnabled(true);
-                    btn.setText("INSTALADO ✓");
+                    btn.setText("INSTALADO");
+                    UiIcons.setLeft(btn, UiIcons.CHECK, 14, Color.WHITE);
                     btn.setBackground(makeCardBg(Color.parseColor("#065F46"), 0, 6));
                     progressBar.setVisibility(View.GONE);
                     progressLabel.setVisibility(View.GONE);
@@ -2993,7 +3012,8 @@ public class MainActivity extends Activity {
                 + "• Layout HUD: " + hudPreset + " (Escala " + Math.round(hudScale * 100) + "%)";
 
             android.app.AlertDialog.Builder dlg = new android.app.AlertDialog.Builder(this)
-                .setTitle(isFirstRun ? "★ Configuracao Recomendada Aplicada!" : "Configuracao Recomendada Aplicada!")
+                .setTitle(isFirstRun ? "Configuracao Recomendada Aplicada" : "Configuracao Recomendada Aplicada")
+                .setIcon(UiIcons.make(this, UiIcons.AUTO, 22, Color.parseColor("#10B981")))
                 .setMessage(summary)
                 .setPositiveButton(isFirstRun ? "PERFEITO, CONTINUAR" : "OK", (d, w) -> {
                     if (isFirstRun && pendingUpdateDialog && apkUpdateAvailable && !updatePromptShownThisSession) {

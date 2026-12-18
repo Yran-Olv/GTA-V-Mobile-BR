@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.47-br",
-  "launcher_version_code": 75,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.47.apk",
-  "launcher_changelog": "Correcao critica de instalacao limpa: garante o Save 100% automaticamente em files/saves/ e no perfil DFE3B7FD (evita travar na tela legal tentando abrir o Prologo na edicao Lite), mais correcao FUSE no download a 99%, botao ★ PM e anti-crash WASM 768MB.",
+  "launcher_version": "1.0.48-br",
+  "launcher_version_code": 76,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.48.apk",
+  "launcher_changelog": "Todos os emojis removidos e substituidos por icones vetoriais nativos nitidos (UiIcons) na launcher e no botao escudo PM, alem do Save 100% garantido em instalacao limpa, correcao FUSE no download e protecao anti-crash WASM 768MB.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",

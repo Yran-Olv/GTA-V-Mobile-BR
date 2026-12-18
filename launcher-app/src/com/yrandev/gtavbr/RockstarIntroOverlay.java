@@ -820,7 +820,7 @@ public class RockstarIntroOverlay {
             if (elapsed >= SKIP_ALLOWED_MS) {
                 textPaint.setTextAlign(Paint.Align.RIGHT);
                 textPaint.setColor(Color.parseColor("#6B7280"));
-                canvas.drawText("TOQUE PARA PULAR ▸", w - barMargin, barY - 7f * d, textPaint);
+                canvas.drawText("TOQUE PARA PULAR", w - barMargin, barY - 7f * d, textPaint);
             }
 
             canvas.restoreToCount(saveLayer);
