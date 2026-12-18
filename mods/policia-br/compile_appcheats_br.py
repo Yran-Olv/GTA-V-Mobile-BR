@@ -6,6 +6,7 @@ Police Kit & Stations, plus original Cheats) and packs script_wasm.rpf!
 """
 import os, sys
 sys.path.insert(0, "/home/yran/.gemini/antigravity/brain/5e59d3f9-d812-4598-8403-ec7e6d7c3503/scratch")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ysc_builder import YscScript, joaat, pack_script_wasm_rpf
 from compile_policia_br import build_pm_bit, build_policia_br
 

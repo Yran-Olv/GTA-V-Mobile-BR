@@ -1,5 +1,5 @@
 {
-  "launcher_version": "1.0.37-br",
+  "launcher_version": "1.0.38-br",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
@@ -27,8 +27,8 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.3.1",
-      "description": "Script nativo .ysc: 6 fardas BR reais conferidas (PMESP, ROTA, BAEP, PRF, Policia Civil, GARRA) sem bug de pele/calca, spawn seguro de viaturas e COPOM.",
+      "version": "1.3.2",
+      "description": "Script nativo .ysc: botoes rapidos no painel (PM, VOZ, ALG, REF, TAT, AGU), 6 fardas BR reais, spawn seguro de viaturas e COPOM.",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
     },

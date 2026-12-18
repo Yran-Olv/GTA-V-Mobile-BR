@@ -113,24 +113,11 @@ def build_policia_br():
     # 1. Check 4-bit IPC command bus (pm_b0..pm_b3)
     s.call("__READ_IPC")
     s.store_local(3)
-    lbl_has_ipc = s.new_label("has_ipc")
+    lbl_no_ipc = s.new_label("no_ipc")
     s.load_local(3)
     s.push_int(0)
-    s.ieq_jz(lbl_has_ipc)
-    s.push_int(0)
-    s.push_int(207)
-    s.native("IS_CONTROL_JUST_PRESSED", 2, 1)
-    lbl_no_key = s.new_label("no_key")
-    s.jz(lbl_no_key)
-    s.push_int(1)
-    s.store_local(3)
-    s.label(lbl_no_key)
-    s.label(lbl_has_ipc)
-    lbl_no_cmd = s.new_label("no_cmd")
-    s.load_local(3)
-    s.push_int(0)
-    s.igt_jz(lbl_no_cmd)
-    # Wait 1 frame so all bits settle, re-read exact 4-bit value, clear bus, dispatch
+    s.igt_jz(lbl_no_ipc)
+    # Wait 1 frame so all IPC bits settle, re-read exact 4-bit value, clear bus, dispatch
     s.push_int(0)
     s.native("WAIT", 1, 0)
     s.call("__READ_IPC")
@@ -140,7 +127,41 @@ def build_policia_br():
         s.native("TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME", 1, 0)
     s.load_local(3)
     s.call("__HANDLE_CMD")
-    s.label(lbl_no_cmd)
+    s.label(lbl_no_ipc)
+
+    # 1b. Quick-access buttons from the TouchControls gear panel (PM, VOZ, ALG, REF, TAT, AGU)
+    # Using IS_DISABLED_CONTROL_JUST_PRESSED so they work on foot, in car, and in Story Mode!
+    quick_keys = [
+        ([207],      -1),  # PM (PageDown): random callout if idle, else toggle auto-patrol
+        ([246],       8),  # VOZ (KeyY): Dar Voz de Prisao
+        ([303, 247],  9),  # ALG (KeyU): Prender / Algemar
+        ([311],      10),  # REF (KeyK): Reforco PM (Viatura + 2)
+        ([249, 20],  11),  # TAT (KeyN): Apoio Tatico ROTA/BAEP (4)
+        ([118],      12),  # AGU (Numpad9): Apoio Aereo Aguia (Heli)
+    ]
+    for q_idx, (ctrls, cmd_id) in enumerate(quick_keys):
+        lbl_q_hit = s.new_label(f"qk_hit_{q_idx}")
+        lbl_q_end = s.new_label(f"qk_end_{q_idx}")
+        for ci in ctrls:
+            s.push_int(0); s.push_int(ci)
+            s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
+            s.inot(); s.jz(lbl_q_hit)
+        s.j(lbl_q_end)
+        s.label(lbl_q_hit)
+        if cmd_id == -1:
+            # PM button: if no active callout -> start random callout 1..5; else cancel/toggle
+            lbl_pm_idle = s.new_label("qk_pm_idle")
+            s.load_static(S_ACTIVE_CALL); s.push_int(0); s.ieq_jz(lbl_pm_idle)
+            s.push_int(2); s.push_int(7)
+            s.native("GET_RANDOM_INT_IN_RANGE", 2, 1)
+            s.call("__HANDLE_CMD")
+            s.j(lbl_q_end)
+            s.label(lbl_pm_idle)
+            s.push_int(1); s.call("__HANDLE_CMD")
+        else:
+            s.push_int(cmd_id)
+            s.call("__HANDLE_CMD")
+        s.label(lbl_q_end)
 
     # 2. Periodic tick (every 250ms)
     s.native("GET_GAME_TIMER", 0, 1)
