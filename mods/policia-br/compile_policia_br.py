@@ -47,6 +47,10 @@ S_MENU_PAGE       = 35  # 0 = principal DP, 1 = vestiario, 2 = garagem
 S_MENU_SEL        = 36  # indice selecionado
 S_MENU_NAV_T      = 37  # timer debounce navegacao
 S_DP_BLIP         = 38  # blip Delegacia Central
+S_PH_MOVED        = 39  # 1 se celular foi movido por estar no carro
+S_PH_ORIG_X       = 40  # X original do celular a pe
+S_PH_ORIG_Y       = 41  # Y original do celular a pe
+S_PH_ORIG_Z       = 42  # Z original do celular a pe
 
 STATIC_COUNT = 45
 
@@ -122,11 +126,11 @@ def build_policia_br():
 
     # Init statics
     s.push_int(0); s.store_static(S_ACTIVE_CALL)
-    s.push_int(1); s.store_static(S_AUTO_PATROL)   # Auto-patrol ON by default!
+    s.push_int(0); s.store_static(S_AUTO_PATROL)   # Manual by default — only start callouts when player chooses!
     s.push_int(0); s.store_static(S_ARRESTS)
     s.native("GET_GAME_TIMER", 0, 1)
-    s.push_int(15000); s.iadd()
-    s.store_static(S_NEXT_AUTO_TIME)               # First auto callout in 15s (or trigger manually anytime!)
+    s.push_int(30000); s.iadd()
+    s.store_static(S_NEXT_AUTO_TIME)
     s.push_int(0); s.store_static(S_LAST_WANTED_CHK)
     s.push_int(0); s.store_static(S_LAST_TICK_CHK)
     s.push_int(0); s.store_static(S_SURRENDERED)
@@ -136,6 +140,7 @@ def build_policia_br():
     s.push_int(0); s.store_static(S_MENU_PAGE)
     s.push_int(0); s.store_static(S_MENU_SEL)
     s.push_int(0); s.store_static(S_MENU_NAV_T)
+    s.push_int(0); s.store_static(S_PH_MOVED)
 
     # Create Police Station blip (Mission Row DP Central)
     s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7)
@@ -155,8 +160,8 @@ def build_policia_br():
     s.native("PLAYER_ID", 0, 1); s.native("CLEAR_PLAYER_WANTED_LEVEL", 1, 0)
     s.native("PLAYER_ID", 0, 1); s.push_int(1); s.native("SET_POLICE_IGNORE_PLAYER", 2, 0)
 
-    emit_notify_str(s, "~b~COPOM PM:~w~ Voce entrou em servico! Patrulha automatica ATIVA.")
-    emit_sub_str(s, "~b~MODO POLICIAL ATIVO~w~ - Use o Celular > Policia BR para viaturas, ocorrencias e reforco.", 6000)
+    emit_notify_str(s, "~b~COPOM PM:~w~ Voce entrou em servico! Escolha ocorrencias em Celular > Ocorrencias COPOM ou botao PM.")
+    emit_sub_str(s, "~b~MODO POLICIAL ATIVO~w~ - Patrulha manual (sem eventos automaticos). Abra Ocorrencias COPOM quando quiser!", 6000)
 
     # --- Main background loop ---
     lbl_loop = s.new_label("main_loop")
@@ -217,8 +222,9 @@ def build_policia_br():
             s.call("__HANDLE_CMD")
         s.label(lbl_q_end)
 
-    # 1c. Native LSPDFR Police Station Marker + Menu (runs every frame at 60 FPS!)
+    # 1c. Native LSPDFR Police Station Marker + Menu + Smart In-Car Phone Position (60 FPS)
     s.call("__TICK_STATION_MENU")
+    s.call("__TICK_PHONE_IN_CAR")
 
     # 2. Periodic tick (every 250ms)
     s.native("GET_GAME_TIMER", 0, 1)
@@ -1268,7 +1274,7 @@ def build_policia_br():
     s.call("__EQUIP_POLICE_KIT")
     s.ret(1, 0)
     s.label(lbl_dpe_fail)
-    s.native("PLAYER_ID", 0, 1); s.push_hash("s_m_y_cop_01"); s.call("__LOAD_MODEL"); s.drop()
+    s.push_hash("s_m_y_cop_01"); s.call("__LOAD_MODEL"); s.drop()
     s.native("PLAYER_ID", 0, 1); s.push_hash("s_m_y_cop_01"); s.native("SET_PLAYER_MODEL", 2, 0)
     s.push_int(0); s.native("WAIT", 1, 0)
     s.call("__EQUIP_POLICE_KIT")
@@ -1577,6 +1583,61 @@ def build_policia_br():
     s.load_static(S_MENU_SEL); s.call("__DP_SPAWN_GARAGE_VEH")
 
     s.label(lbl_sm_end)
+    s.ret(0, 0)
+
+    # =========================================================
+    # __TICK_PHONE_IN_CAR() -> moves 3D phone away from right-side car buttons when in a vehicle!
+    # locals: 2=x, 3=y, 4=z
+    # =========================================================
+    s.func("__TICK_PHONE_IN_CAR", params=0, num_locals=3)
+    l_ph_end = s.new_label("ph_end")
+    l_ph_onfoot = s.new_label("ph_onfoot")
+    l_ph_already = s.new_label("ph_already")
+
+    # Only act when cellphone_flashhand thread is running (phone is out)
+    s.push_hash("cellphone_flashhand")
+    s.native("GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH", 1, 1)
+    s.push_int(0); s.igt_jz(l_ph_onfoot)
+
+    # Read current phone 3D coordinates into locals 2, 3, 4
+    s.addr_local(2); s.native("GET_MOBILE_PHONE_POSITION", 1, 0)
+
+    # Check if player is inside any vehicle
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0)
+    s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_ph_onfoot)
+
+    # In vehicle: only reposition when phone is on-screen (y > -45.0) AND on right side (x > 5.0)
+    s.load_local(3); s.push_float(-45.0); s.fgt(); s.jz(l_ph_end)
+    s.load_local(2); s.push_float(5.0); s.fgt(); s.jz(l_ph_end)
+
+    # Save original on-foot position once before moving
+    s.load_static(S_PH_MOVED); s.push_int(0); s.ieq_jz(l_ph_already)
+    s.load_local(2); s.store_static(S_PH_ORIG_X)
+    s.load_local(3); s.store_static(S_PH_ORIG_Y)
+    s.load_local(4); s.store_static(S_PH_ORIG_Z)
+    s.push_int(1); s.store_static(S_PH_MOVED)
+    s.label(l_ph_already)
+
+    # Move phone to clear upper-left-center: newX = origX * -0.45, newY = origY + 22.0, newZ = origZ
+    s.load_local(2); s.push_float(-0.45); s.fmul()
+    s.load_local(3); s.push_float(22.0); s.fadd()
+    s.load_local(4)
+    s.native("SET_MOBILE_PHONE_POSITION", 3, 0)
+    s.j(l_ph_end)
+
+    # On foot (or phone closed): restore original right-side position if we previously moved it
+    s.label(l_ph_onfoot)
+    s.load_static(S_PH_MOVED); s.jz(l_ph_end)
+    s.push_int(0); s.store_static(S_PH_MOVED)
+    s.push_hash("cellphone_flashhand")
+    s.native("GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH", 1, 1)
+    s.push_int(0); s.igt_jz(l_ph_end)
+    s.load_static(S_PH_ORIG_X)
+    s.load_static(S_PH_ORIG_Y)
+    s.load_static(S_PH_ORIG_Z)
+    s.native("SET_MOBILE_PHONE_POSITION", 3, 0)
+
+    s.label(l_ph_end)
     s.ret(0, 0)
 
     return s.build_rsc7(verify=True)

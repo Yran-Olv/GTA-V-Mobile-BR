@@ -26,6 +26,10 @@ S_GOD_MODE  = 141
 S_NEVER_WNT = 142
 S_FAST_RUN  = 143
 S_VEH_GOD   = 144
+S_PH_MOVED  = 145
+S_PH_ORIG_X = 146
+S_PH_ORIG_Y = 147
+S_PH_ORIG_Z = 148
 
 STATIC_COUNT = 160
 
@@ -168,6 +172,7 @@ def build_appcheats():
     s.push_int(0); s.store_static(S_FAST_RUN)
     s.push_int(0); s.store_static(S_VEH_GOD)
     s.push_int(0); s.store_static(S_NAV_LOCK)
+    s.push_int(0); s.store_static(S_PH_MOVED)
 
     # Open root screen (SCR_ROOT = 0, row = 0)
     s.push_int(SCR_ROOT); s.push_int(0); s.call("__SHOW_SCREEN")
@@ -182,6 +187,9 @@ def build_appcheats():
     s.call("__CLOSE_PHONE_CLEAN")
     s.call("__CLEANUP_AND_TERMINATE")
     s.label(l_sf_ok)
+
+    # Keep phone clear of car pedals/buttons when player opens Cheats/Policia BR inside a vehicle!
+    s.call("__TICK_PHONE_IN_CAR")
 
     # Check Global_20383.f_1 != 9 (phone not closed)
     lbl_closed = s.new_label("phone_closed")
@@ -1158,6 +1166,47 @@ def build_appcheats():
 
     s.label(l_ss_end)
     s.ret(2, 0)
+
+    # =========================================================
+    # __TICK_PHONE_IN_CAR() -> moves 3D phone away from right-side car buttons when in a vehicle!
+    # locals: 2=x, 3=y, 4=z
+    # =========================================================
+    s.func("__TICK_PHONE_IN_CAR", params=0, num_locals=3)
+    l_ac_ph_end = s.new_label("ac_ph_end")
+    l_ac_ph_onfoot = s.new_label("ac_ph_onfoot")
+    l_ac_ph_already = s.new_label("ac_ph_already")
+
+    s.addr_local(2); s.native("GET_MOBILE_PHONE_POSITION", 1, 0)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0)
+    s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_ac_ph_onfoot)
+
+    s.load_local(3); s.push_float(-45.0); s.fgt(); s.jz(l_ac_ph_end)
+    s.load_local(2); s.push_float(5.0); s.fgt(); s.jz(l_ac_ph_end)
+
+    s.load_static(S_PH_MOVED); s.push_int(0); s.ieq_jz(l_ac_ph_already)
+    s.load_local(2); s.store_static(S_PH_ORIG_X)
+    s.load_local(3); s.store_static(S_PH_ORIG_Y)
+    s.load_local(4); s.store_static(S_PH_ORIG_Z)
+    s.push_int(1); s.store_static(S_PH_MOVED)
+    s.label(l_ac_ph_already)
+
+    s.load_local(2); s.push_float(-0.45); s.fmul()
+    s.load_local(3); s.push_float(22.0); s.fadd()
+    s.load_local(4)
+    s.native("SET_MOBILE_PHONE_POSITION", 3, 0)
+    s.j(l_ac_ph_end)
+
+    s.label(l_ac_ph_onfoot)
+    s.load_static(S_PH_MOVED); s.jz(l_ac_ph_end)
+    s.push_int(0); s.store_static(S_PH_MOVED)
+    s.load_local(3); s.push_float(-45.0); s.fgt(); s.jz(l_ac_ph_end)
+    s.load_static(S_PH_ORIG_X)
+    s.load_static(S_PH_ORIG_Y)
+    s.load_static(S_PH_ORIG_Z)
+    s.native("SET_MOBILE_PHONE_POSITION", 3, 0)
+
+    s.label(l_ac_ph_end)
+    s.ret(0, 0)
 
     return s.build_rsc7(verify=True)
 
