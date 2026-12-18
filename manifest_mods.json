@@ -1,5 +1,8 @@
 {
-  "launcher_version": "1.0.42-br",
+  "launcher_version": "1.0.44-br",
+  "launcher_version_code": 72,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.44.apk",
+  "launcher_changelog": "Correcao definitiva do congelamento (wasm trap Out-of-bounds / pool 768 MB): presets ALTO/ULTRA recalibrados (LOD Seguro + Texturas Alto + Shaders Muito Alto + Aniso 16x + 100% escala + CAS 85%), diagnostico automatico do muguet.log na Telemetria/LOGS, intro estilo Rockstar e atualizador de APK na launcher.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",

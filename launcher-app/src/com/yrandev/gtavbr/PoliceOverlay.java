@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -31,6 +32,12 @@ public class PoliceOverlay {
         try { GameTelemetry.start(act); } catch (Throwable ignored) {}
         MAIN.post(() -> {
             try {
+                // Force screen to ALWAYS stay on while in-game
+                if (act.getWindow() != null) {
+                    act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    View decor = act.getWindow().getDecorView();
+                    if (decor != null) decor.setKeepScreenOn(true);
+                }
                 installOverlay(act);
             } catch (Throwable ignored) {
             }
@@ -89,6 +96,7 @@ public class PoliceOverlay {
 
         final FrameLayout overlay = new FrameLayout(act);
         overlay.setTag("gtavbr_pm_overlay");
+        overlay.setKeepScreenOn(true);
         overlay.setClickable(false);
         overlay.setFocusable(false);
         if (Build.VERSION.SDK_INT >= 21) {

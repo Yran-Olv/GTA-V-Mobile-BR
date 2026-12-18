@@ -11,26 +11,30 @@ import android.os.Debug;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
+import android.view.WindowManager;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Lightweight background Telemetry & Freeze Watchdog for GTA V Mobile BR.
- * Logs FPS (nativePresents), RAM/PSS, Battery/Thermal status every 5s,
- * detects freezes (>= 8s with 0 new frames), and captures logcat + stack trace automatically.
+ * Logs FPS (nativePresents), RAM/PSS, Battery/Thermal status every 4s,
+ * detects freezes (>= 8s with 0 new frames), and captures logcat + stack trace
+ * + native engine muguet.log diagnostics (WASM traps, resource virtual pool, hang reports).
  */
 public class GameTelemetry {
 
     private static volatile boolean running = false;
-    private static volatile File activeLogFile = null;
 
     public static void start(final Activity act) {
         if (act == null) return;
@@ -44,9 +48,8 @@ public class GameTelemetry {
                 logFile.renameTo(prevFile);
             }
         } catch (Throwable ignored) {}
-        activeLogFile = logFile;
 
-        installCrashHandler(logFile);
+        installCrashHandler(root, logFile);
 
         if (running) return;
         running = true;
@@ -59,12 +62,13 @@ public class GameTelemetry {
         t.start();
     }
 
-    private static void installCrashHandler(final File logFile) {
+    private static void installCrashHandler(final File filesRoot, final File logFile) {
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
             try {
                 append(logFile, "=== [CRASH JAVA DETECTADO] Thread=" + thread.getName() + " ===\n"
                     + android.util.Log.getStackTraceString(ex) + "\n"
+                    + "--- Diagnostico muguet.log ---\n" + extractMuguetDiagnostics(filesRoot) + "\n"
                     + captureOwnLogcat(60));
             } catch (Throwable ignored) {}
             if (prev != null) prev.uncaughtException(thread, ex);
@@ -136,6 +140,77 @@ public class GameTelemetry {
         }
     }
 
+    /**
+     * Reads the tail of native engine muguet.log and extracts WASM memory stats,
+     * w2c-traps, hang/frame profiles, and recent meaningful engine lines.
+     */
+    public static String extractMuguetDiagnostics(File filesRoot) {
+        if (filesRoot == null) return "(sem diretorio de logs)";
+        File mug = new File(filesRoot, "muguet.log");
+        if (!mug.exists() || mug.length() == 0) return "(muguet.log ainda vazio ou inexistente)";
+        try (RandomAccessFile raf = new RandomAccessFile(mug, "r")) {
+            long len = raf.length();
+            long maxRead = 262144L; // last 256 KB
+            long start = Math.max(0L, len - maxRead);
+            raf.seek(start);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.readFully(buf);
+            String chunk = new String(buf, "UTF-8");
+            String[] lines = chunk.split("\r?\n");
+
+            List<String> traps = new ArrayList<>();
+            List<String> mems = new ArrayList<>();
+            List<String> profiles = new ArrayList<>();
+            List<String> recent = new ArrayList<>();
+
+            for (String raw : lines) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.equals("[eng]") || line.equals("[eng:2]")) continue;
+                if (line.contains("ClothInstanc") || line.contains("dht yielded")) continue;
+
+                if (line.contains("w2c-trap") || line.contains("trapped:")
+                        || line.contains("Out-of-bounds") || line.contains("hang report")
+                        || line.contains("FATAL") || line.contains("OOM")) {
+                    traps.add(line);
+                } else if (line.contains("[wasm] mem:") || line.contains("resident memory:")
+                        || line.contains("gpu memory:")) {
+                    mems.add(line);
+                } else if (line.contains("frame profile,") || line.contains("[wgpu] fps:")) {
+                    profiles.add(line);
+                }
+
+                recent.add(line);
+                if (recent.size() > 20) recent.remove(0);
+            }
+
+            StringBuilder sb = new StringBuilder();
+            if (!traps.isEmpty()) {
+                sb.append("[ALERTAS / TRAPS WASM]:\n");
+                int from = Math.max(0, traps.size() - 8);
+                for (int i = from; i < traps.size(); i++) sb.append("  ! ").append(traps.get(i)).append("\n");
+            } else {
+                sb.append("[ALERTAS / TRAPS WASM]: Nenhum trap detectado no final do log.\n");
+            }
+            if (!mems.isEmpty()) {
+                sb.append("[MEMORIA WASM / GPU (ultimas amostras)]:\n");
+                int from = Math.max(0, mems.size() - 5);
+                for (int i = from; i < mems.size(); i++) sb.append("  ").append(mems.get(i)).append("\n");
+            }
+            if (!profiles.isEmpty()) {
+                sb.append("[PERFIL DE FRAMES / THREADS]:\n");
+                int from = Math.max(0, profiles.size() - 4);
+                for (int i = from; i < profiles.size(); i++) sb.append("  ").append(profiles.get(i)).append("\n");
+            }
+            if (!recent.isEmpty()) {
+                sb.append("[ULTIMAS LINHAS RELEVANTES DO MOTOR]:\n");
+                for (String r : recent) sb.append("  ").append(r).append("\n");
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "(erro ao ler muguet.log: " + e.getMessage() + ")";
+        }
+    }
+
     private static String captureOwnLogcat(int lines) {
         StringBuilder sb = new StringBuilder();
         try {
@@ -171,7 +246,7 @@ public class GameTelemetry {
     private static void runLoop(Activity act, Context ctx, File filesRoot, File logFile) {
         try {
             String chip = (Build.VERSION.SDK_INT >= 31) ? Build.SOC_MODEL : Build.HARDWARE;
-            append(logFile, "=== NOVA SESSAO GTA V MOBILE BR (v1.0.41-br) ===");
+            append(logFile, "=== NOVA SESSAO GTA V MOBILE BR (v1.0.44-br) ===");
             append(logFile, "Aparelho: " + Build.MANUFACTURER + " " + Build.MODEL
                 + " | Chip: " + chip + " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
             append(logFile, "Config: " + readConfigSummary(filesRoot));
@@ -186,6 +261,15 @@ public class GameTelemetry {
             boolean freezeDumped = false;
 
             while (!act.isFinishing() && !act.isDestroyed()) {
+                try {
+                    act.runOnUiThread(() -> {
+                        try {
+                            if (act.getWindow() != null) {
+                                act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                            }
+                        } catch (Throwable ignored) {}
+                    });
+                } catch (Throwable ignored) {}
                 Thread.sleep(4000);
                 long nowMs = System.currentTimeMillis();
                 long curPresents = readNativePresents(act);
@@ -210,18 +294,18 @@ public class GameTelemetry {
                     "FPS=%.1f (frames=%d) | PSS=%dMB NatHeap=%dMB RAMLivre=%dMB%s | Bat=%s Term=%s",
                     fps, curPresents, pssMb, natMb, availMb, lowMem ? "[LOWMEM!]" : "", bat, therm));
 
-                // Freeze Watchdog: once engine has rendered frames (>30), check for >= 8s stall while focused
                 boolean focused = false;
                 try { focused = act.hasWindowFocus(); } catch (Throwable ignored) {}
 
                 if (curPresents > 30 && curPresents == lastPresents && focused) {
                     stallCount++;
-                    if (stallCount >= 2 && !freezeDumped) { // >= 8 seconds frozen!
+                    if (stallCount >= 2 && !freezeDumped) {
                         freezeDumped = true;
                         append(logFile, "!!! [FREEZE DETECTADO: 0 frames em " + (stallCount * 4)
                             + "s | PSS=" + pssMb + "MB | RAMLivre=" + availMb + "MB | Term=" + therm + "] !!!");
                         append(logFile, dumpMainThreadStack());
-                        append(logFile, "--- Ultimos logs do motor (logcat) ---\n" + captureOwnLogcat(80));
+                        append(logFile, "--- Diagnostico do Motor (muguet.log) ---\n" + extractMuguetDiagnostics(filesRoot));
+                        append(logFile, "--- Ultimos logs do processo (logcat) ---\n" + captureOwnLogcat(60));
                     }
                 } else {
                     if (freezeDumped && curPresents > lastPresents) {

@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.StatFs;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -41,6 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.44-br";
+    private static final int CURRENT_VERSION_CODE = 72;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -50,12 +54,56 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    private FrameLayout rootFrame;
     private FrameLayout contentContainer;
-    private Button tabHome, tabMods, tabSettings;
+    private Button tabHome, tabMods, tabSettings, btnApkUpdate;
     private TextView statusText, progressLabel, gameStatusValue, modsStatusValue;
     private ProgressBar progressBar;
     private Button btnMainAction;
     private LinearLayout modsListLayout;
+
+    // Rockstar-style intro & first-run auto-config
+    private RockstarIntroOverlay introOverlay;
+    private boolean introFinished = false;
+    private boolean pendingUpdateDialog = false;
+
+    // Keep screen & CPU awake during long downloads/extraction
+    private PowerManager.WakeLock downloadWakeLock;
+
+    // Detailed download/extraction state machine
+    private int activeTab = 0; // 0=Home, 1=Mods, 2=Settings
+    private int installStage = 0; // 0=idle, 1=storage, 2=download, 3=extract, 4=finalize, 5=done
+    private boolean installHasError = false;
+    private String installErrorMsg = "";
+    private int failedPartIndex = -1;
+    private final int[] partStatus = new int[BASE_PARTS_COUNT]; // 0=pending, 1=active, 2=done, 3=error
+    private final int[] partPct = new int[BASE_PARTS_COUNT];
+    private int overallInstallPct = 0;
+    private String step1Detail = "Aguardando inicio...";
+    private String step2Detail = "7 partes (~9.9 GB)";
+    private String step3Detail = "Extracao automatica apos o download";
+    private String step4Detail = "Save 100%, PT-BR e Config. Recomendada";
+    private String step5Detail = "Liberacao do botao JOGAR";
+    private String liveTransferDetail = "";
+
+    // Detailed UI references (live-updated on Home tab)
+    private TextView dlHeaderPctView, dlLiveSpeedView, dlErrorTextView;
+    private ProgressBar dlDetailProgressBar;
+    private View dlErrorBox;
+    private final TextView[] dlStepIconViews = new TextView[5];
+    private final TextView[] dlStepDescViews = new TextView[5];
+    private final TextView[] dlPartChipViews = new TextView[BASE_PARTS_COUNT];
+
+    // In-app APK updater state
+    private String remoteApkVersion = "";
+    private int remoteApkVersionCode = 0;
+    private String remoteApkUrl = "";
+    private String remoteApkChangelog = "";
+    private boolean apkUpdateAvailable = false;
+    private boolean isUpdatingApk = false;
+    private File pendingApkInstallFile = null;
+    private boolean pendingApkDownloadAfterPerm = false;
+    private boolean updatePromptShownThisSession = false;
 
     private static final int REQUEST_IMPORT_SAVE = 1001;
     private String installDir;
@@ -81,6 +129,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         File defaultDir = getExternalFilesDir(null);
         if (defaultDir == null) defaultDir = getFilesDir();
@@ -88,7 +137,7 @@ public class MainActivity extends Activity {
         installDir = new File(defaultDir, "GTA_V_Mobile_BR").getAbsolutePath();
         new File(installDir, "mods").mkdirs();
         new File(installDir, "base").mkdirs();
-        log("onCreate: defaultDir=" + defaultDir.getAbsolutePath() + " installDir=" + installDir);
+        log("onCreate: v" + CURRENT_LAUNCHER_VERSION + " (code=" + CURRENT_VERSION_CODE + ") defaultDir=" + defaultDir.getAbsolutePath());
         if (new File(defaultDir, "game_data/data").exists()) {
             ensureSave100Installed(defaultDir, false);
         }
@@ -96,7 +145,89 @@ public class MainActivity extends Activity {
         loadDefaultMods();
         buildRootUI();
         showHomeTab();
-        fetchManifestAsync();
+        fetchManifestAsync(false);
+
+        // Classic Rockstar-style animated intro on every launcher entry
+        introOverlay = new RockstarIntroOverlay(this, this::onIntroFinished);
+        introOverlay.showIn(rootFrame);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (rootFrame != null) rootFrame.setKeepScreenOn(true);
+
+        // If user just returned from "Allow unknown apps" permission screen, resume APK install/update
+        if (Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            if (pendingApkInstallFile != null && pendingApkInstallFile.exists()) {
+                File f = pendingApkInstallFile;
+                pendingApkInstallFile = null;
+                installDownloadedApk(f);
+            } else if (pendingApkDownloadAfterPerm) {
+                pendingApkDownloadAfterPerm = false;
+                startApkUpdateDownload();
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (introOverlay != null && !introFinished) {
+            introOverlay.release();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (introOverlay != null) {
+            introOverlay.release();
+            introOverlay = null;
+        }
+        releaseDownloadWakeLock();
+    }
+
+    private void onIntroFinished() {
+        introFinished = true;
+        introOverlay = null;
+        android.content.SharedPreferences brPrefs = getSharedPreferences("gtav_br_prefs", MODE_PRIVATE);
+        boolean firstRunDone = brPrefs.getBoolean("first_run_autoconfig_done", false);
+        if (!firstRunDone) {
+            brPrefs.edit().putBoolean("first_run_autoconfig_done", true).apply();
+            applyRecommendedSettings(true);
+        } else if (pendingUpdateDialog && apkUpdateAvailable && !updatePromptShownThisSession) {
+            pendingUpdateDialog = false;
+            showApkUpdateDialog(false);
+        }
+    }
+
+    private void acquireDownloadWakeLock() {
+        try {
+            mainHandler.post(() -> {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (rootFrame != null) rootFrame.setKeepScreenOn(true);
+            });
+            if (downloadWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null) {
+                    downloadWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GTAVBR:DownloadWakeLock");
+                    downloadWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (downloadWakeLock != null && !downloadWakeLock.isHeld()) {
+                downloadWakeLock.acquire(180 * 60 * 1000L); // up to 3h safety cap
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void releaseDownloadWakeLock() {
+        try {
+            if (downloadWakeLock != null && downloadWakeLock.isHeld()) {
+                downloadWakeLock.release();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void loadDefaultMods() {
@@ -158,12 +289,17 @@ public class MainActivity extends Activity {
     }
 
     private void buildRootUI() {
+        rootFrame = new FrameLayout(this);
+        rootFrame.setKeepScreenOn(true);
+        rootFrame.setBackgroundColor(Color.parseColor("#0A0D12"));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#0A0D12"));
         root.setPadding(dp(20), dp(14), dp(20), dp(14));
+        root.setKeepScreenOn(true);
 
-        // Top Bar (Tabs + Brand)
+        // Top Bar (Tabs + Update APK + Brand)
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -187,8 +323,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
         topBar.addView(flexSpacer, spLp);
 
+        btnApkUpdate = createActionButton("⬆ ATUALIZAR APK", "#10B981", "#0A0D12");
+        btnApkUpdate.setVisibility(View.GONE);
+        btnApkUpdate.setPadding(dp(12), dp(6), dp(12), dp(6));
+        btnApkUpdate.setOnClickListener(v -> showApkUpdateDialog(true));
+        topBar.addView(btnApkUpdate);
+        topBar.addView(spacer(dp(8)));
+
         TextView badge = new TextView(this);
-        badge.setText("Yran_Dev • v1.0.42-br  ↗");
+        badge.setText("Yran_Dev • v" + CURRENT_LAUNCHER_VERSION + "  ↗");
         badge.setTextColor(Color.parseColor("#F59E0B"));
         badge.setTextSize(12);
         badge.setTypeface(null, Typeface.BOLD);
@@ -235,7 +378,7 @@ public class MainActivity extends Activity {
         actionBar.setPadding(0, dp(6), 0, 0);
 
         statusText = new TextView(this);
-        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v1.0.42-br");
+        statusText.setText("Edicao Lite Mods pronta • PT-BR + Save 100% • v" + CURRENT_LAUNCHER_VERSION);
         statusText.setTextColor(Color.parseColor("#9CA3AF"));
         statusText.setTextSize(12);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -263,7 +406,9 @@ public class MainActivity extends Activity {
         bottomWrap.addView(actionBar);
         root.addView(bottomWrap);
 
-        setContentView(root);
+        rootFrame.addView(root, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(rootFrame);
     }
 
     private View spacer(int widthPx) {
@@ -305,10 +450,18 @@ public class MainActivity extends Activity {
     }
 
     private void showHomeTab() {
+        activeTab = 0;
         styleTab(tabHome, true);
         styleTab(tabMods, false);
         styleTab(tabSettings, false);
         contentContainer.removeAllViews();
+
+        // If game base download/extraction is active or errored, show the detailed step-by-step loading view!
+        if ((isDownloading && installStage > 0) || installHasError) {
+            buildDetailedInstallView();
+            refreshStatusCards();
+            return;
+        }
 
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.HORIZONTAL);
@@ -394,7 +547,10 @@ public class MainActivity extends Activity {
         gameStatusValue.setPadding(0, dp(4), 0, 0);
         c1.addView(gameStatusValue);
         FrameLayout c1Wrap = wrapCardWithArt("card_status.png", c1);
-        c1Wrap.setOnClickListener(v -> launchGame());
+        c1Wrap.setOnClickListener(v -> {
+            if (isGameExtracted()) launchGame();
+            else startBaseDownload();
+        });
         rightCol.addView(c1Wrap, c1Lp);
 
         // Card 2: Mods Ativos
@@ -450,11 +606,242 @@ public class MainActivity extends Activity {
         return wrap;
     }
 
+    private void buildDetailedInstallView() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(makeCardBg(Color.parseColor("#11161F"), Color.parseColor("#262C36"), 10));
+        card.setPadding(dp(18), dp(14), dp(18), dp(14));
+
+        // Header Row: Title + Overall Percentage
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(0, 0, 0, dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("INSTALACAO DO GTA V MOBILE BR • EDICAO LITE MODS (~9.9 GB)");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(14);
+        title.setTypeface(null, Typeface.BOLD);
+        hdr.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        dlHeaderPctView = new TextView(this);
+        dlHeaderPctView.setText(overallInstallPct + "%");
+        dlHeaderPctView.setTextColor(Color.parseColor("#F59E0B"));
+        dlHeaderPctView.setTextSize(15);
+        dlHeaderPctView.setTypeface(null, Typeface.BOLD);
+        dlHeaderPctView.setBackground(makeCardBg(Color.parseColor("#1C2330"), Color.parseColor("#374151"), 12));
+        dlHeaderPctView.setPadding(dp(12), dp(4), dp(12), dp(4));
+        hdr.addView(dlHeaderPctView);
+        card.addView(hdr);
+
+        // Detailed horizontal progress bar + live transfer speed / ETA
+        dlDetailProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlDetailProgressBar.setMax(100);
+        dlDetailProgressBar.setProgress(overallInstallPct);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
+        pbLp.bottomMargin = dp(4);
+        card.addView(dlDetailProgressBar, pbLp);
+
+        dlLiveSpeedView = new TextView(this);
+        dlLiveSpeedView.setText(liveTransferDetail.isEmpty() ? "Mantenha o app aberto — a tela ficara ligada automaticamente." : liveTransferDetail);
+        dlLiveSpeedView.setTextColor(Color.parseColor("#93C5FD"));
+        dlLiveSpeedView.setTextSize(11);
+        dlLiveSpeedView.setPadding(0, 0, 0, dp(8));
+        card.addView(dlLiveSpeedView);
+
+        // 5 Step Rows
+        String[] stepTitles = {
+            "1. Verificando espaco livre e preparando pastas",
+            "2. Baixando jogo base (7 partes • ~9.9 GB)",
+            "3. Extraindo arquivos do GTA V Lite Mods",
+            "4. Aplicando Save 100%, PT-BR, Config. Recomendada e limpeza",
+            "5. Finalizacao e liberacao para jogar"
+        };
+        for (int i = 0; i < 5; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(makeCardBg(Color.parseColor("#0B0F17"), Color.parseColor("#1F2937"), 6));
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(5);
+
+            TextView icon = new TextView(this);
+            icon.setText("○");
+            icon.setTextSize(14);
+            icon.setTypeface(null, Typeface.BOLD);
+            icon.setGravity(Gravity.CENTER);
+            icon.setPadding(0, 0, dp(10), 0);
+            dlStepIconViews[i] = icon;
+            row.addView(icon, new LinearLayout.LayoutParams(dp(26), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout txtCol = new LinearLayout(this);
+            txtCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView st = new TextView(this);
+            st.setText(stepTitles[i]);
+            st.setTextColor(Color.WHITE);
+            st.setTextSize(12);
+            st.setTypeface(null, Typeface.BOLD);
+            txtCol.addView(st);
+
+            TextView sd = new TextView(this);
+            sd.setTextColor(Color.parseColor("#9CA3AF"));
+            sd.setTextSize(11);
+            dlStepDescViews[i] = sd;
+            txtCol.addView(sd);
+
+            row.addView(txtCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            card.addView(row, rlp);
+
+            // Right under Step 2, add the 7 compact part progress chips!
+            if (i == 1) {
+                LinearLayout chipsRow = new LinearLayout(this);
+                chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+                chipsRow.setPadding(dp(4), 0, dp(4), dp(6));
+                for (int p = 0; p < BASE_PARTS_COUNT; p++) {
+                    TextView chip = new TextView(this);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setTextSize(10);
+                    chip.setTypeface(null, Typeface.BOLD);
+                    chip.setPadding(dp(4), dp(4), dp(4), dp(4));
+                    dlPartChipViews[p] = chip;
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    if (p < BASE_PARTS_COUNT - 1) clp.rightMargin = dp(4);
+                    chipsRow.addView(chip, clp);
+                }
+                card.addView(chipsRow);
+            }
+        }
+
+        // Error Box with prominent "TENTAR NOVAMENTE" button (visible only when installHasError == true)
+        LinearLayout errBox = new LinearLayout(this);
+        errBox.setOrientation(LinearLayout.HORIZONTAL);
+        errBox.setGravity(Gravity.CENTER_VERTICAL);
+        errBox.setBackground(makeCardBg(Color.parseColor("#2A0F14"), Color.parseColor("#EF4444"), 8));
+        errBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = dp(4);
+
+        dlErrorTextView = new TextView(this);
+        dlErrorTextView.setTextColor(Color.parseColor("#FCA5A5"));
+        dlErrorTextView.setTextSize(11.5f);
+        dlErrorTextView.setTypeface(null, Typeface.BOLD);
+        errBox.addView(dlErrorTextView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button retryInside = createActionButton("↻  TENTAR NOVAMENTE", "#EF4444", "#FFFFFF");
+        retryInside.setOnClickListener(v -> startBaseDownload());
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rblp.leftMargin = dp(10);
+        errBox.addView(retryInside, rblp);
+
+        dlErrorBox = errBox;
+        card.addView(errBox, elp);
+
+        scroll.addView(card);
+        contentContainer.addView(scroll);
+        updateDetailedInstallUI();
+    }
+
+    private void updateDetailedInstallUI() {
+        mainHandler.post(() -> {
+            if (dlHeaderPctView != null) {
+                dlHeaderPctView.setText(overallInstallPct + "%");
+                dlHeaderPctView.setTextColor(Color.parseColor(
+                    installHasError ? "#F87171" : (installStage >= 5 ? "#34D399" : "#F59E0B")));
+            }
+            if (dlDetailProgressBar != null) {
+                dlDetailProgressBar.setIndeterminate(false);
+                dlDetailProgressBar.setProgress(Math.max(0, Math.min(100, overallInstallPct)));
+            }
+            if (dlLiveSpeedView != null) {
+                dlLiveSpeedView.setText(liveTransferDetail.isEmpty()
+                    ? "Tela mantida ligada automaticamente durante todo o processo."
+                    : liveTransferDetail);
+            }
+            String[] descs = { step1Detail, step2Detail, step3Detail, step4Detail, step5Detail };
+            for (int i = 0; i < 5; i++) {
+                int stepNum = i + 1;
+                if (dlStepIconViews[i] != null) {
+                    if (installHasError && installStage == stepNum) {
+                        dlStepIconViews[i].setText("✕");
+                        dlStepIconViews[i].setTextColor(Color.parseColor("#F87171"));
+                    } else if (installStage > stepNum || (installStage == 5 && stepNum == 5)) {
+                        dlStepIconViews[i].setText("✓");
+                        dlStepIconViews[i].setTextColor(Color.parseColor("#34D399"));
+                    } else if (installStage == stepNum) {
+                        dlStepIconViews[i].setText("⟳");
+                        dlStepIconViews[i].setTextColor(Color.parseColor("#FBBF24"));
+                    } else {
+                        dlStepIconViews[i].setText("○");
+                        dlStepIconViews[i].setTextColor(Color.parseColor("#6B7280"));
+                    }
+                }
+                if (dlStepDescViews[i] != null) {
+                    dlStepDescViews[i].setText(descs[i]);
+                    dlStepDescViews[i].setTextColor(Color.parseColor(
+                        (installHasError && installStage == stepNum) ? "#FCA5A5"
+                        : (installStage == stepNum ? "#E5E7EB" : "#9CA3AF")));
+                }
+            }
+            for (int p = 0; p < BASE_PARTS_COUNT; p++) {
+                TextView chip = dlPartChipViews[p];
+                if (chip == null) continue;
+                int st = partStatus[p];
+                if (st == 2) {
+                    chip.setText("P" + (p + 1) + " ✓");
+                    chip.setTextColor(Color.parseColor("#D1FAE5"));
+                    chip.setBackground(makeCardBg(Color.parseColor("#065F46"), Color.parseColor("#10B981"), 5));
+                } else if (st == 1) {
+                    chip.setText("P" + (p + 1) + " " + partPct[p] + "%");
+                    chip.setTextColor(Color.parseColor("#111827"));
+                    chip.setBackground(makeCardBg(Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A"), 5));
+                } else if (st == 3) {
+                    chip.setText("P" + (p + 1) + " ✕");
+                    chip.setTextColor(Color.WHITE);
+                    chip.setBackground(makeCardBg(Color.parseColor("#991B1B"), Color.parseColor("#F87171"), 5));
+                } else {
+                    chip.setText("P" + (p + 1));
+                    chip.setTextColor(Color.parseColor("#9CA3AF"));
+                    chip.setBackground(makeCardBg(Color.parseColor("#161B22"), Color.parseColor("#30363D"), 5));
+                }
+            }
+            if (dlErrorBox != null) {
+                dlErrorBox.setVisibility(installHasError ? View.VISIBLE : View.GONE);
+            }
+            if (dlErrorTextView != null && installHasError) {
+                dlErrorTextView.setText("Erro: " + installErrorMsg);
+            }
+        });
+    }
+
+    private boolean isGameExtracted() {
+        File filesRoot = getExternalFilesDir(null);
+        if (filesRoot == null) filesRoot = getFilesDir();
+        File gameData = new File(filesRoot, "game_data/data");
+        return new File(gameData, "manifest.json").exists() && new File(gameData, "bootset.json").exists();
+    }
+
+    private boolean isPartCompleted(int idx) {
+        String suffix = String.format(java.util.Locale.US, "%02d", idx);
+        File f = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
+        File ok = new File(installDir, "base/gtav_lite.tar.part_" + suffix + ".ok");
+        // Accept verified .ok marker OR legacy already-downloaded parts (> 50 MB for parts 0..5, > 1 MB for last part)
+        if (!f.exists()) return false;
+        if (ok.exists()) return f.length() > 1024 * 1024;
+        long minLegacy = (idx < BASE_PARTS_COUNT - 1) ? (50L * 1024L * 1024L) : (1024L * 1024L);
+        return f.length() >= minLegacy;
+    }
+
     private boolean areAllBasePartsDownloaded() {
         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
-            String suffix = String.format(java.util.Locale.US, "%02d", i);
-            File f = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
-            if (!f.exists() || f.length() < 1024 * 1024) return false;
+            if (!isPartCompleted(i)) return false;
         }
         return true;
     }
@@ -565,8 +952,7 @@ public class MainActivity extends Activity {
     private void refreshStatusCards() {
         File filesRoot = getExternalFilesDir(null);
         if (filesRoot == null) filesRoot = getFilesDir();
-        File gameData = new File(filesRoot, "game_data/data");
-        boolean extracted = new File(gameData, "manifest.json").exists() && new File(gameData, "bootset.json").exists();
+        boolean extracted = isGameExtracted();
         boolean baseOk = extracted || areAllBasePartsDownloaded();
         if (gameStatusValue != null) {
             String saveInfo = findActiveSaveName(filesRoot);
@@ -590,14 +976,42 @@ public class MainActivity extends Activity {
             modsStatusValue.setText(installedMods + " de " + modItems.size() + " mods baixados"
                 + (updatesAvail > 0 ? "\n" + updatesAvail + " atualizacao(oes) disponivel(is)!" : "\nToque aqui para gerenciar"));
         }
-        if (btnMainAction != null && !isDownloading) {
-            if (baseOk) {
+        if (btnApkUpdate != null) {
+            if (apkUpdateAvailable && !remoteApkVersion.isEmpty()) {
+                btnApkUpdate.setText(isUpdatingApk ? "⏳ ATUALIZANDO..." : ("⬆ ATUALIZAR APK (v" + remoteApkVersion + ")"));
+                btnApkUpdate.setEnabled(!isUpdatingApk);
+                btnApkUpdate.setVisibility(View.VISIBLE);
+            } else {
+                btnApkUpdate.setVisibility(View.GONE);
+            }
+        }
+        if (btnMainAction != null) {
+            if (isDownloading) {
+                btnMainAction.setText("⏳  AGUARDE...");
+                btnMainAction.setEnabled(false);
+                btnMainAction.setBackground(makeCardBg(Color.parseColor("#374151"), Color.parseColor("#F59E0B"), 6));
+                btnMainAction.setTextColor(Color.parseColor("#FBBF24"));
+            } else if (installHasError) {
+                btnMainAction.setText("↻  TENTAR NOVAMENTE");
+                btnMainAction.setEnabled(true);
+                btnMainAction.setBackground(makeCardBg(Color.parseColor("#DC2626"), 0, 6));
+                btnMainAction.setTextColor(Color.WHITE);
+                btnMainAction.setOnClickListener(v -> startBaseDownload());
+            } else if (extracted) {
                 btnMainAction.setText("▶  JOGAR");
+                btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#10B981"), 0, 6));
                 btnMainAction.setTextColor(Color.parseColor("#0A0D12"));
                 btnMainAction.setOnClickListener(v -> launchGame());
+            } else if (baseOk) {
+                btnMainAction.setText("▶  EXTRAIR E JOGAR");
+                btnMainAction.setEnabled(true);
+                btnMainAction.setBackground(makeCardBg(Color.parseColor("#10B981"), 0, 6));
+                btnMainAction.setTextColor(Color.parseColor("#0A0D12"));
+                btnMainAction.setOnClickListener(v -> startBaseDownload());
             } else {
                 btnMainAction.setText("▶  BAIXAR JOGO");
+                btnMainAction.setEnabled(true);
                 btnMainAction.setBackground(makeCardBg(Color.parseColor("#F59E0B"), 0, 6));
                 btnMainAction.setTextColor(Color.parseColor("#111827"));
                 btnMainAction.setOnClickListener(v -> startBaseDownload());
@@ -639,18 +1053,20 @@ public class MainActivity extends Activity {
         final File prevTelFile = new File(root, "telemetry_prev.log");
 
         StringBuilder sb = new StringBuilder();
+        sb.append("=== MOTOR NATIVO (muguet.log: WASM / CRASHES) ===\n");
+        sb.append(GameTelemetry.extractMuguetDiagnostics(root)).append("\n");
         sb.append("=== TELEMETRIA & TRAVAMENTOS (ULTIMA SESSAO) ===\n");
-        sb.append(readTailFile(telFile, 6000)).append("\n\n");
+        sb.append(readTailFile(telFile, 5000)).append("\n\n");
         if (prevTelFile.exists() && prevTelFile.length() > 0) {
             sb.append("=== SESSAO ANTERIOR ===\n");
-            sb.append(readTailFile(prevTelFile, 2500)).append("\n\n");
+            sb.append(readTailFile(prevTelFile, 2000)).append("\n\n");
         }
         sb.append("=== LOG DA LAUNCHER ===\n");
-        sb.append(readTailFile(logFile, 3000));
+        sb.append(readTailFile(logFile, 2500));
 
         final String fullReport = sb.toString();
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Telemetria & Diagnostico (v1.0.42-br)")
+            .setTitle("Telemetria & Diagnostico (v" + CURRENT_LAUNCHER_VERSION + ")")
             .setMessage(fullReport)
             .setPositiveButton("FECHAR", null)
             .setNeutralButton("COPIAR TUDO", (d, w) -> {
@@ -674,53 +1090,27 @@ public class MainActivity extends Activity {
     private void launchGame() {
         File filesRoot = getExternalFilesDir(null);
         if (filesRoot == null) filesRoot = getFilesDir();
-        File gameData = new File(filesRoot, "game_data/data");
-        String[] gdList = gameData.list();
-        log("launchGame: filesRoot=" + filesRoot.getAbsolutePath()
-            + " gameDataExists=" + gameData.exists()
-            + " gdItems=" + (gdList == null ? -1 : gdList.length));
-        if (!gameData.exists() || gdList == null || gdList.length == 0) {
-            if (areAllBasePartsDownloaded()) {
-                if (isDownloading) return;
-                isDownloading = true;
-                progressBar.setVisibility(View.VISIBLE);
-                progressBar.setIndeterminate(true);
-                progressLabel.setVisibility(View.VISIBLE);
-                progressLabel.setText("Extraindo GTA V Lite Mods (~9.9 GB, aguarde)...");
-                btnMainAction.setEnabled(false);
-                final File destRoot = filesRoot;
-                executor.execute(() -> {
-                    try {
-                        log("extractAllBaseParts: iniciando...");
-                        extractAllBaseParts(destRoot);
-                        log("extractAllBaseParts: concluido! Limpando partes .tar...");
-                        for (int i = 0; i < BASE_PARTS_COUNT; i++) {
-                            String suffix = String.format(java.util.Locale.US, "%02d", i);
-                            new File(installDir, "base/gtav_lite.tar.part_" + suffix).delete();
-                        }
-                        mainHandler.post(() -> {
-                            isDownloading = false;
-                            btnMainAction.setEnabled(true);
-                            progressBar.setVisibility(View.GONE);
-                            progressLabel.setVisibility(View.GONE);
-                            refreshStatusCards();
-                            startGameActivity();
-                        });
-                    } catch (Exception e) {
-                        log("extractAllBaseParts ERRO: " + android.util.Log.getStackTraceString(e));
-                        mainHandler.post(() -> {
-                            isDownloading = false;
-                            btnMainAction.setEnabled(true);
-                            progressBar.setVisibility(View.GONE);
-                            progressLabel.setVisibility(View.GONE);
-                            statusText.setText("Erro ao extrair jogo: " + e.getMessage());
-                        });
-                    }
-                });
-                return;
-            }
+        if (!isGameExtracted()) {
+            startBaseDownload();
+            return;
         }
         startGameActivity();
+    }
+
+    private int detectRecommendedHeapGb() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) {
+                am.getMemoryInfo(mi);
+                double ramGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
+                if (ramGb >= 10.5) return 6; // WASM32 tem limite linear de 4 GB; 6 GB e o teto seguro
+                if (ramGb >= 7.2) return 5;
+                if (ramGb >= 5.2) return 4;
+                return 3;
+            }
+        } catch (Throwable ignored) {}
+        return 6;
     }
 
     private void ensureConfigJson(File filesRoot) {
@@ -743,7 +1133,7 @@ public class MainActivity extends Activity {
             if (!cfg.has("drs_enabled")) cfg.put("drs_enabled", true);
             if (!cfg.has("start_mode")) cfg.put("start_mode", 1);
             int curHeap = cfg.optInt("android_heap_gb", 0);
-            if (curHeap < 6) cfg.put("android_heap_gb", 6);
+            if (curHeap < 2) cfg.put("android_heap_gb", detectRecommendedHeapGb());
             if (!cfg.has("fps_limit")) cfg.put("fps_limit", 60);
             if (!cfg.has("fullscreen")) cfg.put("fullscreen", true);
             if (!cfg.has("mute")) cfg.put("mute", false);
@@ -779,6 +1169,36 @@ public class MainActivity extends Activity {
                 if (!hasReq) args.put(req);
             }
             cfg.put("extra_args", args);
+
+            // One-time anti-crash migration (v1.0.44-br): fix configs from v1.0.40-v1.0.43 that had
+            // phone_lod=false + TextureQuality=2 + LodScale=1.0, which overflowed WASM32's hard 768 MB
+            // resource virtual pool and caused [w2c-trap] Out-of-bounds freeze in Physics>Timeslice 1.
+            android.content.SharedPreferences brGfx = getSharedPreferences("gtav_br_gfx", MODE_PRIVATE);
+            if (!brGfx.getBoolean("migrated_wasm768_v1044", false)) {
+                boolean wasUnsafe = !cfg.optBoolean("phone_lod", true) || cfg.optInt("android_heap_gb", 6) > 6;
+                if (wasUnsafe) {
+                    cfg.put("phone_lod", true);
+                    if (cfg.optInt("android_heap_gb", 6) > 6) cfg.put("android_heap_gb", 6);
+                    int p = brGfx.getInt("preset", 3);
+                    int texQ = Math.min(brGfx.getInt("texQ", 1), 1);
+                    int shdQ = brGfx.getInt("shdQ", 2);
+                    int refQ = brGfx.getInt("refQ", p >= 3 ? 2 : 1);
+                    int envQ = Math.min(brGfx.getInt("envQ", 1), 1);
+                    int aniso = brGfx.getInt("aniso", p >= 3 ? 16 : 8);
+                    boolean ssao = brGfx.getBoolean("ssao", true);
+                    double lodS = (p >= 3) ? 0.40 : (p == 2 ? 0.25 : 0.15);
+                    double shdD = (p >= 3) ? 0.85 : 0.75;
+                    writeGtaSettingsXml(filesRoot, texQ, shdQ, refQ, envQ, aniso, ssao, lodS, shdD);
+                    getSharedPreferences("gta5_launcher_prefs", MODE_PRIVATE).edit()
+                        .putBoolean("graphics_phone_lod", true)
+                        .putInt("graphics_heap_gb", Math.min(cfg.optInt("android_heap_gb", 6), 6))
+                        .apply();
+                    brGfx.edit().putInt("texQ", texQ).putInt("envQ", envQ).apply();
+                    log("ensureConfigJson: migracao anti-crash WASM 768 MB aplicada (phone_lod=true, texQ=1, lodScale=" + lodS + ")");
+                }
+                brGfx.edit().putBoolean("migrated_wasm768_v1044", true).apply();
+            }
+
             byte[] data = cfg.toString(2).getBytes("UTF-8");
             try (FileOutputStream fos = new FileOutputStream(extCfg)) { fos.write(data); }
             try (FileOutputStream fos = new FileOutputStream(intCfg)) { fos.write(data); }
@@ -811,17 +1231,27 @@ public class MainActivity extends Activity {
 
     private void extractAllBaseParts(File destRoot) throws Exception {
         java.util.Vector<InputStream> streams = new java.util.Vector<>();
+        long totalTarBytes = 0L;
         for (int i = 0; i < BASE_PARTS_COUNT; i++) {
             String suffix = String.format(java.util.Locale.US, "%02d", i);
             File part = new File(installDir, "base/gtav_lite.tar.part_" + suffix);
+            if (!part.exists()) {
+                throw new Exception("Parte " + (i + 1) + " ausente para extracao");
+            }
+            totalTarBytes += part.length();
             streams.add(new BufferedInputStream(new java.io.FileInputStream(part)));
         }
+        final long grandTotal = Math.max(1L, totalTarBytes);
+        long processedBytes = 0L;
+        long lastUi = 0L;
+
         java.io.SequenceInputStream sis = new java.io.SequenceInputStream(streams.elements());
         byte[] hdr = new byte[512];
-        byte[] buf = new byte[32768];
+        byte[] buf = new byte[65536];
         int count = 0;
         try {
             while (readFully(sis, hdr, 512) == 512) {
+                processedBytes += 512;
                 boolean allZero = true;
                 for (int i = 0; i < 512; i++) {
                     if (hdr[i] != 0) { allZero = false; break; }
@@ -847,6 +1277,25 @@ public class MainActivity extends Activity {
                             if (r <= 0) break;
                             fos.write(buf, 0, r);
                             rem -= r;
+                            processedBytes += r;
+                            long now = System.currentTimeMillis();
+                            if (now - lastUi > 250) {
+                                lastUi = now;
+                                final int extPct = (int) Math.min(100L, (processedBytes * 100L) / grandTotal);
+                                final int c = count;
+                                final long mbDone = processedBytes / (1024L * 1024L);
+                                final long mbTot = grandTotal / (1024L * 1024L);
+                                final String shortName = new File(name).getName();
+                                overallInstallPct = 70 + (int) (extPct * 0.25);
+                                step3Detail = "Extraindo (" + extPct + "% • " + mbDone + "/" + mbTot + " MB • " + c + " arquivos)";
+                                liveTransferDetail = "Extraindo: " + shortName;
+                                updateDetailedInstallUI();
+                                mainHandler.post(() -> {
+                                    progressBar.setIndeterminate(false);
+                                    progressBar.setProgress(overallInstallPct);
+                                    progressLabel.setText("Etapa 3/5 • Extraindo GTA V Lite: " + extPct + "% (" + shortName + ")");
+                                });
+                            }
                         }
                     }
                     long pad = (512 - (size % 512)) % 512;
@@ -854,21 +1303,21 @@ public class MainActivity extends Activity {
                         long s = sis.skip(pad);
                         if (s <= 0) break;
                         pad -= s;
+                        processedBytes += s;
                     }
                     count++;
-                    if (count % 50 == 0) {
-                        final int c = count;
-                        mainHandler.post(() -> progressLabel.setText("Extraindo arquivos do jogo (" + c + " arquivos)..."));
-                    }
                 } else {
                     long rem = size + ((512 - (size % 512)) % 512);
                     while (rem > 0) {
                         long s = sis.skip(rem);
                         if (s <= 0) break;
                         rem -= s;
+                        processedBytes += s;
                     }
                 }
             }
+            step3Detail = "Extracao concluida (" + count + " arquivos extraidos com sucesso)";
+            updateDetailedInstallUI();
         } finally {
             sis.close();
         }
@@ -901,6 +1350,7 @@ public class MainActivity extends Activity {
     }
 
     private void showModsTab() {
+        activeTab = 1;
         styleTab(tabHome, false);
         styleTab(tabMods, true);
         styleTab(tabSettings, false);
@@ -994,7 +1444,7 @@ public class MainActivity extends Activity {
                      .replaceAll("<ReflectionQuality value=\"[^\"]+\" />", "<ReflectionQuality value=\"" + refQ + "\" />")
                      .replaceAll("<Reflection_Resolution value=\"[^\"]+\" />", "<Reflection_Resolution value=\"" + refQ + "\" />")
                      .replaceAll("<WaterQuality value=\"[^\"]+\" />", "<WaterQuality value=\"" + envQ + "\" />")
-                     .replaceAll("<GrassQuality value=\"[^\"]+\" />", "<GrassQuality value=\"" + envQ + "\" />")
+                     .replaceAll("<GrassQuality value=\"[^\"]+\" />", "<GrassQuality value=\"" + Math.min(envQ, 1) + "\" />")
                      .replaceAll("<ParticleQuality value=\"[^\"]+\" />", "<ParticleQuality value=\"" + envQ + "\" />")
                      .replaceAll("<LightingQuality value=\"[^\"]+\" />", "<LightingQuality value=\"" + envQ + "\" />")
                      .replaceAll("<AnisotropicFiltering value=\"[^\"]+\" />", "<AnisotropicFiltering value=\"" + aniso + "\" />")
@@ -1002,19 +1452,35 @@ public class MainActivity extends Activity {
                      .replaceAll("<LodScale value=\"[^\"]+\" />", String.format(java.util.Locale.US, "<LodScale value=\"%.6f\" />", lodScale))
                      .replaceAll("<Shadow_Distance value=\"[^\"]+\" />", String.format(java.util.Locale.US, "<Shadow_Distance value=\"%.6f\" />", shadowDist))
                      .replaceAll("<Shadow_SoftShadows>[^<]+</Shadow_SoftShadows>", "<Shadow_SoftShadows>" + soft + "</Shadow_SoftShadows>")
-                     .replaceAll("<Shadow_LongShadows value=\"[^\"]+\" />", "<Shadow_LongShadows value=\"" + (envQ >= 2 ? "true" : "false") + "\" />")
-                     .replaceAll("<Shadow_Headlights value=\"[^\"]+\" />", "<Shadow_Headlights value=\"" + (envQ >= 2 ? "true" : "false") + "\" />");
+                     .replaceAll("<Shadow_LongShadows value=\"[^\"]+\" />", "<Shadow_LongShadows value=\"false\" />")
+                     .replaceAll("<Shadow_Headlights value=\"[^\"]+\" />", "<Shadow_Headlights value=\"" + (envQ >= 1 ? "true" : "false") + "\" />")
+                     .replaceAll("<HdStreamingInFlight value=\"[^\"]+\" />", "<HdStreamingInFlight value=\"false\" />");
+            byte[] outBytes = xml.getBytes("UTF-8");
             try (FileOutputStream fos = new FileOutputStream(xmlFile)) {
-                fos.write(xml.getBytes("UTF-8"));
+                fos.write(outBytes);
             }
             updateManifestEntry(filesRoot, "x64/data/settings.xml", xmlFile.length());
-            log("writeGtaSettingsXml: tex=" + texQ + " shd=" + shdQ + " ref=" + refQ + " env=" + envQ + " aniso=" + aniso + " ssao=" + ssao);
+            // Keep saves copy in sync if present so the engine never loads stale ULTRA settings
+            File[] saveXmls = {
+                new File(filesRoot, "game_data/saves/userdata/Documents/Rockstar Games/GTA V/settings.xml"),
+                new File(filesRoot, "saves/userdata/Documents/Rockstar Games/GTA V/settings.xml")
+            };
+            for (File sx : saveXmls) {
+                if (sx.exists()) {
+                    try (FileOutputStream fos = new FileOutputStream(sx)) { fos.write(outBytes); }
+                }
+            }
+            log("writeGtaSettingsXml: tex=" + texQ + " shd=" + shdQ + " ref=" + refQ + " env=" + envQ + " aniso=" + aniso + " ssao=" + ssao + " lod=" + lodScale);
         } catch (Exception e) {
             log("writeGtaSettingsXml ERRO: " + e.getMessage());
         }
     }
 
     private void applyGraphicsPreset(int preset) {
+        applyGraphicsPreset(preset, false);
+    }
+
+    private void applyGraphicsPreset(int preset, boolean silent) {
         try {
             File filesRoot = getExternalFilesDir(null);
             if (filesRoot == null) filesRoot = getFilesDir();
@@ -1028,22 +1494,25 @@ public class MainActivity extends Activity {
             double cas, lodScale, shadowDist;
             int fps, texQ, shdQ, refQ, envQ, aniso;
 
+            // Keep phone_lod=true (engine native default) and texQ<=1 in presets so WASM32 resource virtual
+            // never hits its hard 768 MB cap when Police BR vehicles + EUP mods are active, while keeping
+            // full PC lighting (phone_graphics=false), 95-100% scale, TAAU, CAS 85%, SSAO and Aniso 16x!
             if (preset == 0) { // BAIXO (MAX FPS)
                 name = "BAIXO (Max FPS)";
                 scale = 0.65; drs = true; phoneGfx = true; phoneLod = true; bcHalf = true; taau = false; cas = 0.4;
                 fps = 30; texQ = 0; shdQ = 0; refQ = 0; envQ = 0; aniso = 0; ssao = false; lodScale = 0.0; shadowDist = 0.4;
             } else if (preset == 1) { // MEDIO
                 name = "MEDIO (Equilibrado)";
-                scale = 0.80; drs = true; phoneGfx = true; phoneLod = false; bcHalf = false; taau = true; cas = 0.6;
-                fps = 60; texQ = 1; shdQ = 1; refQ = 1; envQ = 0; aniso = 4; ssao = false; lodScale = 0.5; shadowDist = 0.6;
-            } else if (preset == 2) { // ALTO (QUALIDADE PC)
-                name = "ALTO (Qualidade PC)";
-                scale = 0.95; drs = false; phoneGfx = false; phoneLod = false; bcHalf = false; taau = true; cas = 0.7;
-                fps = 60; texQ = 2; shdQ = 2; refQ = 1; envQ = 1; aniso = 8; ssao = true; lodScale = 0.8; shadowDist = 0.85;
-            } else { // ULTRA (PC MAX / S25 ULTRA)
-                name = "ULTRA (PC Maximo)";
-                scale = 1.00; drs = false; phoneGfx = false; phoneLod = false; bcHalf = false; taau = true; cas = 0.85;
-                fps = 60; texQ = 2; shdQ = 2; refQ = 2; envQ = 2; aniso = 16; ssao = true; lodScale = 1.0; shadowDist = 1.0;
+                scale = 0.80; drs = true; phoneGfx = true; phoneLod = true; bcHalf = false; taau = true; cas = 0.6;
+                fps = 60; texQ = 1; shdQ = 1; refQ = 1; envQ = 0; aniso = 4; ssao = false; lodScale = 0.15; shadowDist = 0.55;
+            } else if (preset == 2) { // ALTO (QUALIDADE PC ESTAVEL)
+                name = "ALTO (Qualidade PC Estavel)";
+                scale = 0.95; drs = false; phoneGfx = false; phoneLod = true; bcHalf = false; taau = true; cas = 0.75;
+                fps = 60; texQ = 1; shdQ = 2; refQ = 1; envQ = 1; aniso = 8; ssao = true; lodScale = 0.25; shadowDist = 0.75;
+            } else { // ULTRA (PC NITIDO ANTI-CRASH)
+                name = "ULTRA (PC Nitido Estavel)";
+                scale = 1.00; drs = false; phoneGfx = false; phoneLod = true; bcHalf = false; taau = true; cas = 0.85;
+                fps = 60; texQ = 1; shdQ = 2; refQ = 2; envQ = 1; aniso = 16; ssao = true; lodScale = 0.40; shadowDist = 0.85;
             }
 
             cfg.put("scale", scale);
@@ -1071,8 +1540,10 @@ public class MainActivity extends Activity {
                 .putInt("envQ", envQ).putInt("aniso", aniso).putBoolean("ssao", ssao)
                 .apply();
 
-            Toast.makeText(this, "Preset aplicado: " + name + "!", Toast.LENGTH_LONG).show();
-            showSettingsTab();
+            if (!silent) {
+                Toast.makeText(this, "Preset aplicado: " + name + "!", Toast.LENGTH_LONG).show();
+                showSettingsTab();
+            }
         } catch (Exception e) {
             Toast.makeText(this, "Erro ao aplicar preset: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -1101,6 +1572,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSettingsTab() {
+        activeTab = 2;
         styleTab(tabHome, false);
         styleTab(tabMods, false);
         styleTab(tabSettings, true);
@@ -1171,7 +1643,7 @@ public class MainActivity extends Activity {
             panel.addView(devCard, dclp);
 
             Button autoBtn = createActionButton("★ CONFIGURACAO RECOMENDADA AUTOMATICA (DETECTA SEU CELULAR)", "#10B981", "#0A0D12");
-            autoBtn.setOnClickListener(v -> applyRecommendedSettings());
+            autoBtn.setOnClickListener(v -> applyRecommendedSettings(false));
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             alp.bottomMargin = dp(12);
@@ -1190,7 +1662,7 @@ public class MainActivity extends Activity {
             addRowButtons(panel, p0, p1, p2, p3);
 
             TextView tip = new TextView(this);
-            tip.setText("Dica para celulares fortes (Snapdragon 8 Gen 2/3/Elite, S24/S25 Ultra): use ALTO ou ULTRA — desliga o modo 'phone_graphics' borrado, fixa a resolucao em 95-100%, ativa SSAO, reflexos, shaders altos e Filtro Anisotropico 8x/16x!");
+            tip.setText("Anti-Crash WASM ativo: ALTO e ULTRA mantem graficos de PC nitidos (100% resolucao, Shaders Muito Alto, Reflexos, SSAO, TAAU, CAS 85% e Anisotropico 16x) com LOD Seguro para nunca estourar o limite interno de 768 MB do motor com mods de policia!");
             tip.setTextColor(Color.parseColor("#9CA3AF"));
             tip.setTextSize(12);
             tip.setPadding(0, dp(4), 0, 0);
@@ -1231,11 +1703,11 @@ public class MainActivity extends Activity {
                 pcGfxBtn.setBackground(makeCardBg(Color.parseColor(!phoneGfxVal[0] ? "#065F46" : "#374151"), 0, 6));
             });
 
-            final Button lodBtn = createActionButton("DETALHE OBJETOS: " + (!phoneLodVal[0] ? "PC ALTO" : "MOBILE"), !phoneLodVal[0] ? "#065F46" : "#374151", "#FFFFFF");
+            final Button lodBtn = createActionButton("LOD STREAMING: " + (phoneLodVal[0] ? "SEGURO (MODS)" : "PC MAX (PESADO)"), phoneLodVal[0] ? "#065F46" : "#991B1B", "#FFFFFF");
             lodBtn.setOnClickListener(v -> {
                 phoneLodVal[0] = !phoneLodVal[0];
-                lodBtn.setText("DETALHE OBJETOS: " + (!phoneLodVal[0] ? "PC ALTO" : "MOBILE"));
-                lodBtn.setBackground(makeCardBg(Color.parseColor(!phoneLodVal[0] ? "#065F46" : "#374151"), 0, 6));
+                lodBtn.setText("LOD STREAMING: " + (phoneLodVal[0] ? "SEGURO (MODS)" : "PC MAX (PESADO)"));
+                lodBtn.setBackground(makeCardBg(Color.parseColor(phoneLodVal[0] ? "#065F46" : "#991B1B"), 0, 6));
             });
             addRowButtons(panel, scaleBtn, pcGfxBtn, lodBtn);
 
@@ -1309,8 +1781,8 @@ public class MainActivity extends Activity {
                     cfg.put("taau_enabled", taauVal[0]);
                     cfg.put("cas_sharpness", casVal[0]);
                     saveEngineConfig(filesRoot, cfg);
-                    double lodS = !phoneLodVal[0] ? (envQ[0] >= 2 ? 1.0 : 0.75) : 0.0;
-                    double shdD = (envQ[0] >= 2) ? 1.0 : (envQ[0] == 1 ? 0.75 : 0.5);
+                    double lodS = !phoneLodVal[0] ? (envQ[0] >= 2 ? 0.75 : 0.5) : (envQ[0] >= 1 ? 0.35 : 0.15);
+                    double shdD = (envQ[0] >= 2) ? 0.9 : (envQ[0] == 1 ? 0.75 : 0.5);
                     writeGtaSettingsXml(filesRoot, texQ[0], shdQ[0], refQ[0], envQ[0], aniso[0], ssaoVal[0], lodS, shdD);
                     engPrefs.edit()
                         .putBoolean("gta5_drs_enabled", drsVal[0])
@@ -1471,8 +1943,33 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Permissao ja ativa!", Toast.LENGTH_SHORT).show();
                 }
             });
+            panel.addView(makeSectionHeader("ATUALIZACAO DO APLICATIVO (APK DA LAUNCHER)"));
+            TextView apkStatusTv = new TextView(this);
+            apkStatusTv.setText(apkUpdateAvailable
+                ? ("Versao atual: v" + CURRENT_LAUNCHER_VERSION + "  •  NOVA VERSAO DISPONIVEL: v" + remoteApkVersion + "!")
+                : ("Versao instalada: v" + CURRENT_LAUNCHER_VERSION + " (code " + CURRENT_VERSION_CODE + ")  •  Atualizado ✓"));
+            apkStatusTv.setTextColor(Color.parseColor(apkUpdateAvailable ? "#34D399" : "#D1D5DB"));
+            apkStatusTv.setTextSize(12);
+            apkStatusTv.setPadding(0, 0, 0, dp(6));
+            panel.addView(apkStatusTv);
+
+            Button checkApkBtn = createActionButton("VERIFICAR ATUALIZACAO APK", "#2563EB", "#FFFFFF");
+            checkApkBtn.setOnClickListener(v -> fetchManifestAsync(true));
+            Button installApkBtn = createActionButton(
+                apkUpdateAvailable ? ("⬆ INSTALAR v" + remoteApkVersion) : "ATUALIZAR APK AGORA",
+                apkUpdateAvailable ? "#10B981" : "#374151",
+                apkUpdateAvailable ? "#0A0D12" : "#E5E7EB");
+            installApkBtn.setOnClickListener(v -> {
+                if (apkUpdateAvailable && !remoteApkUrl.isEmpty()) {
+                    showApkUpdateDialog(true);
+                } else {
+                    fetchManifestAsync(true);
+                }
+            });
+            addRowButtons(panel, checkApkBtn, installApkBtn);
+
             Button updateBtn = createActionButton("ATUALIZAR CATALOGO", "#059669", "#FFFFFF");
-            updateBtn.setOnClickListener(v -> fetchManifestAsync());
+            updateBtn.setOnClickListener(v -> fetchManifestAsync(true));
             addRowButtons(panel, savePath, permBtn, updateBtn);
 
             TextView credits = new TextView(this);
@@ -1495,14 +1992,49 @@ public class MainActivity extends Activity {
         contentContainer.addView(outer);
     }
 
-    private void fetchManifestAsync() {
+    private boolean isNewerVersion(String remoteVer, int remoteCode) {
+        if (remoteCode > 0) {
+            return remoteCode > CURRENT_VERSION_CODE;
+        }
+        if (remoteVer == null || remoteVer.trim().isEmpty()) return false;
+        String cleanRemote = remoteVer.replaceAll("[^0-9.]", "");
+        String cleanLocal = CURRENT_LAUNCHER_VERSION.replaceAll("[^0-9.]", "");
+        String[] rp = cleanRemote.split("\\.");
+        String[] lp = cleanLocal.split("\\.");
+        int len = Math.max(rp.length, lp.length);
+        for (int i = 0; i < len; i++) {
+            int r = 0, l = 0;
+            try { if (i < rp.length && !rp[i].isEmpty()) r = Integer.parseInt(rp[i]); } catch (Exception ignored) {}
+            try { if (i < lp.length && !lp[i].isEmpty()) l = Integer.parseInt(lp[i]); } catch (Exception ignored) {}
+            if (r != l) return r > l;
+        }
+        return false;
+    }
+
+    private void fetchManifestAsync(final boolean manualCheck) {
+        if (manualCheck) {
+            Toast.makeText(this, "Verificando atualizacoes da Launcher e Mods...", Toast.LENGTH_SHORT).show();
+        }
         executor.execute(() -> {
             try {
                 String jsonStr = downloadText(MANIFEST_URL);
                 JSONObject root = new JSONObject(jsonStr);
+
+                final String rVer = root.optString("launcher_version", "").trim();
+                final int rCode = root.optInt("launcher_version_code", 0);
+                String rUrl = root.optString("launcher_apk_url", "").trim();
+                if (rUrl.isEmpty() && !rVer.isEmpty()) {
+                    String numericVer = rVer.replace("-br", "");
+                    rUrl = "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v" + numericVer + ".apk";
+                }
+                final String finalApkUrl = rUrl;
+                final String rChangelog = root.optString("launcher_changelog",
+                    "Melhorias de desempenho, estabilidade e novos recursos na Launcher BR.");
+                final boolean hasApkUpdate = !finalApkUrl.isEmpty() && isNewerVersion(rVer, rCode);
+
                 JSONArray arr = root.optJSONArray("mods");
+                final List<ModItem> parsed = new ArrayList<>();
                 if (arr != null && arr.length() > 0) {
-                    List<ModItem> parsed = new ArrayList<>();
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.getJSONObject(i);
                         String url = o.optString("download_url", "");
@@ -1521,58 +2053,426 @@ public class MainActivity extends Activity {
                             fn
                         ));
                     }
-                    mainHandler.post(() -> {
+                }
+                mainHandler.post(() -> {
+                    if (!parsed.isEmpty()) {
                         modItems.clear();
                         modItems.addAll(parsed);
-                        refreshStatusCards();
-                        statusText.setText("Catalogo sincronizado com GitHub (" + modItems.size() + " mods)");
-                    });
+                    }
+                    remoteApkVersion = rVer;
+                    remoteApkVersionCode = rCode;
+                    remoteApkUrl = finalApkUrl;
+                    remoteApkChangelog = rChangelog;
+                    apkUpdateAvailable = hasApkUpdate;
+
+                    refreshStatusCards();
+                    if (activeTab == 2 && activeSettingsPage == 3) {
+                        showSettingsTab();
+                    }
+
+                    if (hasApkUpdate) {
+                        statusText.setText("Nova versao da Launcher disponivel: v" + rVer + " • Toque em ATUALIZAR APK");
+                        if (manualCheck) {
+                            showApkUpdateDialog(true);
+                        } else if (introFinished && !updatePromptShownThisSession) {
+                            showApkUpdateDialog(false);
+                        } else {
+                            pendingUpdateDialog = true;
+                        }
+                    } else {
+                        statusText.setText("Catalogo sincronizado (" + modItems.size() + " mods) • Launcher v" + CURRENT_LAUNCHER_VERSION + " atualizada");
+                        if (manualCheck) {
+                            Toast.makeText(this, "Voce ja esta na versao mais recente (v" + CURRENT_LAUNCHER_VERSION + ")!", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                log("fetchManifestAsync ERRO: " + e.getMessage());
+                if (manualCheck) {
+                    mainHandler.post(() -> Toast.makeText(this,
+                        "Nao foi possivel verificar atualizacoes: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 }
-            } catch (Exception ignored) {
             }
         });
     }
 
-    private void startBaseDownload() {
-        if (isDownloading) {
-            Toast.makeText(this, "Download ja em andamento...", Toast.LENGTH_SHORT).show();
+    private void showApkUpdateDialog(boolean manualTrigger) {
+        if (!apkUpdateAvailable || remoteApkUrl.isEmpty()) {
+            if (manualTrigger) {
+                Toast.makeText(this, "Launcher ja esta atualizada (v" + CURRENT_LAUNCHER_VERSION + ")!", Toast.LENGTH_SHORT).show();
+            }
             return;
         }
-        isDownloading = true;
+        updatePromptShownThisSession = true;
+        String msg = "Uma nova versao do GTA 5 Launcher BR esta disponivel!\n\n"
+            + "• Versao instalada: v" + CURRENT_LAUNCHER_VERSION + "\n"
+            + "• Nova versao: v" + remoteApkVersion + "\n\n"
+            + "Novidades:\n" + remoteApkChangelog + "\n\n"
+            + "Deseja baixar e instalar a atualizacao agora pela propria launcher?";
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("⬆ Atualizacao da Launcher Disponivel!")
+            .setMessage(msg)
+            .setPositiveButton("ATUALIZAR AGORA", (d, w) -> startApkUpdateDownload())
+            .setNegativeButton("DEPOIS", null)
+            .show();
+    }
+
+    private void startApkUpdateDownload() {
+        if (isUpdatingApk || isDownloading) {
+            Toast.makeText(this, "Aguarde a operacao atual terminar.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (remoteApkUrl.isEmpty()) {
+            Toast.makeText(this, "URL de atualizacao indisponivel.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingApkDownloadAfterPerm = true;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Permissao para Instalar Atualizacao")
+                .setMessage("Ative 'Permitir desta fonte' para que a launcher possa instalar a nova versao do APK automaticamente.")
+                .setPositiveButton("ABRIR PERMISSAO", (d, w) -> {
+                    try {
+                        Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName()));
+                        startActivity(permIntent);
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Ative 'Fontes desconhecidas' nas configuracoes do Android.", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("CANCELAR", (d, w) -> pendingApkDownloadAfterPerm = false)
+                .show();
+            return;
+        }
+
+        isUpdatingApk = true;
+        refreshStatusCards();
         progressBar.setVisibility(View.VISIBLE);
+        progressBar.setIndeterminate(false);
+        progressBar.setProgress(0);
         progressLabel.setVisibility(View.VISIBLE);
-        btnMainAction.setEnabled(false);
+        progressLabel.setText("Baixando atualizacao APK v" + remoteApkVersion + "...");
+        statusText.setText("Baixando nova versao da launcher (v" + remoteApkVersion + ")...");
+        acquireDownloadWakeLock();
 
         executor.execute(() -> {
             try {
-                File baseDir = new File(installDir, "base");
-                baseDir.mkdirs();
-                for (int i = 0; i < BASE_PARTS_COUNT; i++) {
-                    String suffix = String.format(java.util.Locale.US, "%02d", i);
-                    File dest = new File(baseDir, "gtav_lite.tar.part_" + suffix);
-                    if (dest.exists() && dest.length() > 1024 * 1024) continue;
-                    downloadWithProgress(BASE_URL_PREFIX + suffix, dest, "GTA V Lite (" + (i + 1) + "/" + BASE_PARTS_COUNT + ")");
+                File filesRoot = getExternalFilesDir(null);
+                if (filesRoot == null) filesRoot = getFilesDir();
+                File updatesDir = new File(filesRoot, "updates");
+                updatesDir.mkdirs();
+                File apkDest = new File(updatesDir, "GTA_5_Launcher_v" + remoteApkVersion + ".apk");
+
+                downloadWithProgress(remoteApkUrl, apkDest, "Atualizacao APK v" + remoteApkVersion, -1);
+
+                // Validate APK ZIP header ("PK") and reasonable size (> 500 KB)
+                if (!apkDest.exists() || apkDest.length() < 512 * 1024) {
+                    throw new Exception("Arquivo APK incompleto ou corrompido");
                 }
+                byte[] magic = new byte[2];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(apkDest)) {
+                    if (fis.read(magic) != 2 || magic[0] != 'P' || magic[1] != 'K') {
+                        throw new Exception("Arquivo baixado nao e um APK valido");
+                    }
+                }
+
                 mainHandler.post(() -> {
-                    isDownloading = false;
-                    btnMainAction.setEnabled(true);
+                    isUpdatingApk = false;
                     progressBar.setVisibility(View.GONE);
                     progressLabel.setVisibility(View.GONE);
-                    statusText.setText("Jogo base baixado com sucesso!");
+                    statusText.setText("APK v" + remoteApkVersion + " baixado! Abrindo instalador...");
+                    refreshStatusCards();
+                    installDownloadedApk(apkDest);
+                });
+            } catch (Exception e) {
+                log("startApkUpdateDownload ERRO: " + e.getMessage());
+                mainHandler.post(() -> {
+                    isUpdatingApk = false;
+                    progressBar.setVisibility(View.GONE);
+                    progressLabel.setVisibility(View.GONE);
+                    statusText.setText("Erro ao baixar APK: " + e.getMessage());
+                    refreshStatusCards();
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("Erro na Atualizacao do APK")
+                        .setMessage("Falha ao baixar v" + remoteApkVersion + ":\n" + e.getMessage())
+                        .setPositiveButton("TENTAR NOVAMENTE", (d, w) -> startApkUpdateDownload())
+                        .setNegativeButton("FECHAR", null)
+                        .show();
+                });
+            } finally {
+                releaseDownloadWakeLock();
+            }
+        });
+    }
+
+    private void installDownloadedApk(File apkFile) {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                pendingApkInstallFile = apkFile;
+                Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+                startActivity(permIntent);
+                Toast.makeText(this, "Ative 'Permitir desta fonte' para concluir a instalacao.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            Uri apkUri;
+            if (Build.VERSION.SDK_INT >= 24) {
+                Class<?> fpClass = Class.forName("androidx.core.content.FileProvider");
+                java.lang.reflect.Method getUriMethod = fpClass.getMethod(
+                    "getUriForFile", android.content.Context.class, String.class, File.class);
+                apkUri = (Uri) getUriMethod.invoke(null, this, "com.playgta5.launcher.updatefiles", apkFile);
+            } else {
+                apkUri = Uri.fromFile(apkFile);
+            }
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+            log("installDownloadedApk: instalador aberto para " + apkFile.getAbsolutePath());
+        } catch (Throwable t) {
+            log("installDownloadedApk ERRO: " + android.util.Log.getStackTraceString(t));
+            Toast.makeText(this, "Erro ao abrir instalador do APK: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private long getFreeStorageBytes(File dir) {
+        try {
+            File target = dir;
+            while (target != null && !target.exists()) target = target.getParentFile();
+            if (target == null) target = Environment.getDataDirectory();
+            StatFs sf = new StatFs(target.getAbsolutePath());
+            return sf.getAvailableBytes();
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private void startBaseDownload() {
+        if (isDownloading) {
+            Toast.makeText(this, "Instalacao ja esta em andamento, aguarde...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        isDownloading = true;
+        installHasError = false;
+        installErrorMsg = "";
+        failedPartIndex = -1;
+        installStage = 1;
+        overallInstallPct = 2;
+        step1Detail = "Verificando armazenamento livre e preparando pastas...";
+        step2Detail = "Verificando partes ja baixadas...";
+        step3Detail = "Aguardando termino do download";
+        step4Detail = "Save 100%, PT-BR e Config. Recomendada";
+        step5Detail = "Aguardando conclusao";
+        liveTransferDetail = "Preparando instalacao (a tela ficara ligada automaticamente)...";
+
+        for (int i = 0; i < BASE_PARTS_COUNT; i++) {
+            boolean ok = isPartCompleted(i);
+            partStatus[i] = ok ? 2 : 0;
+            partPct[i] = ok ? 100 : 0;
+        }
+
+        progressBar.setVisibility(View.VISIBLE);
+        progressBar.setIndeterminate(false);
+        progressBar.setProgress(2);
+        progressLabel.setVisibility(View.VISIBLE);
+        progressLabel.setText("Etapa 1/5 • Verificando espaco e preparando pastas...");
+        statusText.setText("Instalando GTA V Lite Mods • Aguarde...");
+        refreshStatusCards();
+        showHomeTab();
+        acquireDownloadWakeLock();
+
+        executor.execute(() -> {
+            final File filesRoot = getExternalFilesDir(null) != null ? getExternalFilesDir(null) : getFilesDir();
+            try {
+                // === ETAPA 1: Verificando espaco livre e preparando pastas ===
+                File baseDir = new File(installDir, "base");
+                baseDir.mkdirs();
+                new File(installDir, "mods").mkdirs();
+
+                long freeBytes = getFreeStorageBytes(filesRoot);
+                double freeGb = freeBytes > 0 ? (freeBytes / (1024.0 * 1024.0 * 1024.0)) : -1.0;
+                boolean alreadyExtracted = isGameExtracted();
+                boolean allDownloaded = areAllBasePartsDownloaded();
+                double minNeededGb = alreadyExtracted ? 0.5 : (allDownloaded ? 10.5 : 19.5);
+                if (freeGb > 0 && freeGb < minNeededGb) {
+                    throw new Exception(String.format(java.util.Locale.US,
+                        "Espaco insuficiente: %.1f GB livres (necessario ~%.0f GB livres para baixar e extrair). Libere espaco e toque em TENTAR NOVAMENTE.",
+                        freeGb, minNeededGb));
+                }
+                step1Detail = (freeGb > 0)
+                    ? String.format(java.util.Locale.US, "%.1f GB livres disponiveis • Pastas prontas", freeGb)
+                    : "Pastas preparadas com sucesso";
+                overallInstallPct = 5;
+                updateDetailedInstallUI();
+
+                // === ETAPA 2: Baixando as 7 partes do GTA V Lite Mods (~9.9 GB) ===
+                if (!alreadyExtracted) {
+                    installStage = 2;
+                    int doneParts = 0;
+                    for (int i = 0; i < BASE_PARTS_COUNT; i++) {
+                        if (isPartCompleted(i)) {
+                            partStatus[i] = 2;
+                            partPct[i] = 100;
+                            doneParts++;
+                        }
+                    }
+                    overallInstallPct = 5 + (int) ((doneParts / (double) BASE_PARTS_COUNT) * 65.0);
+                    step2Detail = doneParts + " de " + BASE_PARTS_COUNT + " partes prontas";
+                    updateDetailedInstallUI();
+
+                    for (int i = 0; i < BASE_PARTS_COUNT; i++) {
+                        if (isPartCompleted(i)) {
+                            partStatus[i] = 2;
+                            partPct[i] = 100;
+                            continue;
+                        }
+                        String suffix = String.format(java.util.Locale.US, "%02d", i);
+                        File dest = new File(baseDir, "gtav_lite.tar.part_" + suffix);
+                        File okMarker = new File(baseDir, "gtav_lite.tar.part_" + suffix + ".ok");
+                        partStatus[i] = 1;
+                        partPct[i] = 0;
+                        step2Detail = "Conectando ao servidor — Parte " + (i + 1) + " de " + BASE_PARTS_COUNT + "...";
+                        updateDetailedInstallUI();
+
+                        Exception lastErr = null;
+                        boolean partOk = false;
+                        for (int attempt = 1; attempt <= 3; attempt++) {
+                            try {
+                                if (attempt > 1) {
+                                    final int att = attempt;
+                                    final int pNum = i + 1;
+                                    step2Detail = "Reconectando Parte " + pNum + "/" + BASE_PARTS_COUNT + " (tentativa " + att + "/3)...";
+                                    liveTransferDetail = "Oscilacao de rede detectada — retomando automaticamente...";
+                                    updateDetailedInstallUI();
+                                    Thread.sleep(2500L);
+                                }
+                                downloadWithProgress(
+                                    BASE_URL_PREFIX + suffix,
+                                    dest,
+                                    "Parte " + (i + 1) + "/" + BASE_PARTS_COUNT,
+                                    i
+                                );
+                                try (FileOutputStream fos = new FileOutputStream(okMarker)) {
+                                    fos.write(("ok:" + dest.length()).getBytes("UTF-8"));
+                                }
+                                partOk = true;
+                                break;
+                            } catch (Exception ex) {
+                                lastErr = ex;
+                                log("Parte " + (i + 1) + " tentativa " + attempt + " falhou: " + ex.getMessage());
+                            }
+                        }
+                        if (!partOk) {
+                            failedPartIndex = i;
+                            partStatus[i] = 3;
+                            String reason = (lastErr != null && lastErr.getMessage() != null) ? lastErr.getMessage() : "Falha na conexao";
+                            throw new Exception("Falha ao baixar Parte " + (i + 1) + "/" + BASE_PARTS_COUNT
+                                + " (" + reason + "). As partes anteriores foram salvas — toque em TENTAR NOVAMENTE para continuar de onde parou.");
+                        }
+                        partStatus[i] = 2;
+                        partPct[i] = 100;
+                        overallInstallPct = 5 + (int) (((i + 1) / (double) BASE_PARTS_COUNT) * 65.0);
+                        step2Detail = (i + 1) + " de " + BASE_PARTS_COUNT + " partes concluidas!";
+                        updateDetailedInstallUI();
+                    }
+                    step2Detail = "Todas as 7 partes baixadas e verificadas (~" + getTotalBaseSizeMb() + " MB)";
+                    updateDetailedInstallUI();
+
+                    // === ETAPA 3: Extraindo GTA V Lite Mods ===
+                    installStage = 3;
+                    overallInstallPct = 70;
+                    step3Detail = "Iniciando extracao dos arquivos do GTA V...";
+                    liveTransferDetail = "Extraindo pacotes RPF — nao feche o app...";
+                    updateDetailedInstallUI();
+                    log("startBaseDownload: iniciando extracao...");
+                    extractAllBaseParts(filesRoot);
+
+                    // === ETAPA 4: Limpeza + Save 100% + PT-BR + Config Recomendada ===
+                    installStage = 4;
+                    overallInstallPct = 96;
+                    step4Detail = "Removendo partes .tar temporarias e configurando jogo...";
+                    liveTransferDetail = "Liberando ~10 GB de arquivos temporarios...";
+                    updateDetailedInstallUI();
+
+                    for (int i = 0; i < BASE_PARTS_COUNT; i++) {
+                        String suffix = String.format(java.util.Locale.US, "%02d", i);
+                        new File(baseDir, "gtav_lite.tar.part_" + suffix).delete();
+                        new File(baseDir, "gtav_lite.tar.part_" + suffix + ".ok").delete();
+                        new File(baseDir, "gtav_lite.tar.part_" + suffix + ".tmp").delete();
+                    }
+                } else {
+                    step2Detail = "Arquivos base ja estavam instalados";
+                    step3Detail = "Extracao ja concluida anteriormente";
+                    installStage = 4;
+                }
+
+                ensureConfigJson(filesRoot);
+                ensureSave100Installed(filesRoot, false);
+                patchSubtitleFrontendXml(filesRoot);
+                ensureDlcListAndManifest(filesRoot);
+
+                // Re-apply device recommended settings.xml now that game_data/data/x64/data/settings.xml exists
+                android.content.SharedPreferences brGfx = getSharedPreferences("gtav_br_gfx", MODE_PRIVATE);
+                int savedPreset = brGfx.getInt("preset", -1);
+                if (savedPreset >= 0) {
+                    int texQ = brGfx.getInt("texQ", 1);
+                    int shdQ = brGfx.getInt("shdQ", 1);
+                    int refQ = brGfx.getInt("refQ", 1);
+                    int envQ = brGfx.getInt("envQ", 0);
+                    int aniso = brGfx.getInt("aniso", 4);
+                    boolean ssao = brGfx.getBoolean("ssao", false);
+                    double lodS = (savedPreset >= 3) ? 0.40 : (savedPreset == 2 ? 0.25 : (savedPreset == 1 ? 0.15 : 0.0));
+                    double shdD = (savedPreset >= 3) ? 0.85 : (savedPreset == 2 ? 0.75 : (savedPreset == 1 ? 0.55 : 0.4));
+                    writeGtaSettingsXml(filesRoot, texQ, shdQ, refQ, envQ, aniso, ssao, lodS, shdD);
+                }
+
+                step4Detail = "Save 100%, PT-BR e configuracoes do aparelho aplicados!";
+                installStage = 5;
+                overallInstallPct = 100;
+                step5Detail = "GTA V Mobile BR instalado com sucesso! Toque em JOGAR.";
+                liveTransferDetail = "Instalacao 100% concluida!";
+                updateDetailedInstallUI();
+
+                mainHandler.post(() -> {
+                    isDownloading = false;
+                    installHasError = false;
+                    progressBar.setVisibility(View.GONE);
+                    progressLabel.setVisibility(View.GONE);
+                    statusText.setText("GTA V Lite Mods pronto para jogar!");
+                    Toast.makeText(this, "GTA V instalado com sucesso! Toque em JOGAR.", Toast.LENGTH_LONG).show();
+                    // Return to normal Home cards after short celebration moment
+                    mainHandler.postDelayed(() -> {
+                        if (!isDownloading && !installHasError) {
+                            installStage = 0;
+                            if (activeTab == 0) showHomeTab();
+                            else refreshStatusCards();
+                        }
+                    }, 1800);
                     refreshStatusCards();
                 });
             } catch (Exception e) {
+                log("startBaseDownload ERRO (stage=" + installStage + "): " + android.util.Log.getStackTraceString(e));
+                final String errText = (e.getMessage() != null && !e.getMessage().isEmpty())
+                    ? e.getMessage() : "Erro desconhecido na instalacao";
                 mainHandler.post(() -> {
                     isDownloading = false;
-                    btnMainAction.setEnabled(true);
-                    statusText.setText("Erro ao baixar jogo base: " + e.getMessage());
+                    installHasError = true;
+                    installErrorMsg = errText;
+                    liveTransferDetail = "Instalacao pausada por erro. Toque em TENTAR NOVAMENTE.";
+                    progressBar.setVisibility(View.GONE);
+                    progressLabel.setVisibility(View.GONE);
+                    statusText.setText("Erro na Etapa " + installStage + ": toque em TENTAR NOVAMENTE");
+                    updateDetailedInstallUI();
+                    refreshStatusCards();
                 });
+            } finally {
+                releaseDownloadWakeLock();
             }
         });
     }
 
     private void downloadMod(ModItem m, Button btn) {
-        if (isDownloading) {
+        if (isDownloading || isUpdatingApk) {
             Toast.makeText(this, "Aguarde o download atual terminar.", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1580,6 +2480,9 @@ public class MainActivity extends Activity {
         progressBar.setVisibility(View.VISIBLE);
         progressLabel.setVisibility(View.VISIBLE);
         btn.setEnabled(false);
+        btn.setText("AGUARDE...");
+        refreshStatusCards();
+        acquireDownloadWakeLock();
 
         executor.execute(() -> {
             try {
@@ -1590,7 +2493,7 @@ public class MainActivity extends Activity {
                 boolean needsDownload = !modDest.exists() || modDest.length() == 0
                     || (!prevVer.isEmpty() && !prevVer.equals(m.version));
                 if (needsDownload) {
-                    downloadWithProgress(m.url, modDest, m.name);
+                    downloadWithProgress(m.url, modDest, m.name, -1);
                 }
                 mainHandler.post(() -> progressLabel.setText("Instalando " + m.name + "..."));
                 installModFile(m, modDest);
@@ -1608,20 +2511,30 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     isDownloading = false;
                     btn.setEnabled(true);
+                    btn.setText("TENTAR NOVAMENTE");
+                    btn.setBackground(makeCardBg(Color.parseColor("#DC2626"), 0, 6));
+                    progressBar.setVisibility(View.GONE);
+                    progressLabel.setVisibility(View.GONE);
                     statusText.setText("Erro ao baixar " + m.name + ": " + e.getMessage());
+                    refreshStatusCards();
                 });
+            } finally {
+                releaseDownloadWakeLock();
             }
         });
     }
 
-    private HttpURLConnection openFollowingRedirects(String urlStr) throws Exception {
+    private HttpURLConnection openFollowingRedirects(String urlStr, long rangeStart) throws Exception {
         String current = urlStr;
         for (int i = 0; i < 8; i++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "GTA-V-Mobile-BR-Launcher/1.0");
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(45000);
+            conn.setRequestProperty("User-Agent", "GTA-V-Mobile-BR-Launcher/" + CURRENT_LAUNCHER_VERSION);
+            if (rangeStart > 0) {
+                conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+            }
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
@@ -1630,7 +2543,12 @@ public class MainActivity extends Activity {
                 current = new URL(new URL(current), loc).toString();
                 continue;
             }
+            if (code == 416 && rangeStart > 0) {
+                conn.disconnect();
+                return openFollowingRedirects(urlStr, 0);
+            }
             if (code >= 400) {
+                conn.disconnect();
                 throw new Exception("HTTP " + code);
             }
             return conn;
@@ -1639,7 +2557,7 @@ public class MainActivity extends Activity {
     }
 
     private String downloadText(String urlStr) throws Exception {
-        HttpURLConnection conn = openFollowingRedirects(urlStr);
+        HttpURLConnection conn = openFollowingRedirects(urlStr, 0);
         try (InputStream in = new BufferedInputStream(conn.getInputStream());
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
@@ -1651,35 +2569,75 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void downloadWithProgress(String urlStr, File dest, String label) throws Exception {
+    private void downloadWithProgress(String urlStr, File dest, String label, final int partIndex) throws Exception {
         if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
-        HttpURLConnection conn = openFollowingRedirects(urlStr);
-        long total = conn.getContentLengthLong();
         File tmp = new File(dest.getAbsolutePath() + ".tmp");
-        try (InputStream in = new BufferedInputStream(conn.getInputStream());
-             FileOutputStream out = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[32768];
-            long downloaded = 0;
+        long existingLen = (tmp.exists() && tmp.length() > 0) ? tmp.length() : 0L;
+
+        HttpURLConnection conn = openFollowingRedirects(urlStr, existingLen);
+        int code = conn.getResponseCode();
+        boolean resumed = (code == 206 && existingLen > 0);
+        long contentLen = conn.getContentLengthLong();
+        long total = (contentLen > 0) ? (resumed ? existingLen + contentLen : contentLen) : -1L;
+        long downloaded = resumed ? existingLen : 0L;
+        long startDownloaded = downloaded;
+        long startMs = System.currentTimeMillis();
+
+        try (InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
+             FileOutputStream out = new FileOutputStream(tmp, resumed)) {
+            byte[] buf = new byte[65536];
             int n;
             long lastUi = 0;
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);
                 downloaded += n;
                 long now = System.currentTimeMillis();
-                if (now - lastUi > 150) {
+                if (now - lastUi > 180) {
                     lastUi = now;
                     final long dl = downloaded;
-                    final int pct = total > 0 ? (int) ((dl * 100L) / total) : 0;
+                    final int pct = total > 0 ? (int) Math.min(100L, (dl * 100L) / total) : 0;
+                    double elapsedSec = Math.max(0.25, (now - startMs) / 1000.0);
+                    double speedMbSec = ((dl - startDownloaded) / (1024.0 * 1024.0)) / elapsedSec;
+                    String etaStr = "";
+                    if (total > 0 && speedMbSec > 0.05) {
+                        double remMb = Math.max(0.0, (total - dl) / (1024.0 * 1024.0));
+                        long remSec = (long) (remMb / speedMbSec);
+                        etaStr = remSec >= 60
+                            ? String.format(java.util.Locale.US, " • ~%dm%02ds", remSec / 60, remSec % 60)
+                            : String.format(java.util.Locale.US, " • ~%ds", remSec);
+                    }
+                    final String speedTxt = String.format(java.util.Locale.US, "%.1f MB/s%s", speedMbSec, etaStr);
+
+                    if (partIndex >= 0 && partIndex < BASE_PARTS_COUNT) {
+                        partPct[partIndex] = pct;
+                        double partsProgress = (partIndex + (pct / 100.0)) / (double) BASE_PARTS_COUNT;
+                        overallInstallPct = 5 + (int) (partsProgress * 65.0);
+                        step2Detail = label + ": " + (dl / (1024 * 1024)) + " / "
+                            + (total > 0 ? (total / (1024 * 1024)) : "?") + " MB (" + pct + "%)";
+                        liveTransferDetail = "Velocidade: " + speedTxt
+                            + (resumed ? " • Retomado" : "") + " • Tela mantida ligada";
+                        updateDetailedInstallUI();
+                    }
+
                     mainHandler.post(() -> {
                         progressBar.setIndeterminate(total <= 0);
-                        if (total > 0) progressBar.setProgress(pct);
+                        if (partIndex >= 0) {
+                            progressBar.setProgress(overallInstallPct);
+                        } else if (total > 0) {
+                            progressBar.setProgress(pct);
+                        }
                         progressLabel.setText("Baixando " + label + ": " + (dl / (1024 * 1024)) + " MB"
-                            + (total > 0 ? " / " + (total / (1024 * 1024)) + " MB (" + pct + "%)" : ""));
+                            + (total > 0 ? " / " + (total / (1024 * 1024)) + " MB (" + pct + "%)" : "")
+                            + " • " + speedTxt);
                     });
                 }
             }
         } finally {
             conn.disconnect();
+        }
+        if (total > 0 && tmp.length() < total) {
+            throw new Exception("Download interrompido antes do fim (" + (tmp.length() / (1024 * 1024))
+                + "/" + (total / (1024 * 1024)) + " MB)");
         }
         if (dest.exists()) dest.delete();
         if (!tmp.renameTo(dest)) {
@@ -1851,7 +2809,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void applyRecommendedSettings() {
+    private void applyRecommendedSettings(boolean isFirstRun) {
         try {
             android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
             android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
@@ -1877,20 +2835,20 @@ public class MainActivity extends Activity {
             String tier, presetLabel;
             if (ramGb >= 14.5) {
                 tier = "Ultra Flagship (16 GB+ RAM)";
-                recHeap = 8; recFps = 60; recScale = 1.0; recBcHalf = false;
-                recPhoneGfx = false; recPhoneLod = false; recDrs = false; recPreset = 3; presetLabel = "ULTRA (PC Maximo)";
+                recHeap = 6; recFps = 60; recScale = 1.0; recBcHalf = false;
+                recPhoneGfx = false; recPhoneLod = true; recDrs = false; recPreset = 3; presetLabel = "ULTRA (PC Nitido Estavel)";
             } else if (ramGb >= 10.5) {
                 tier = "Flagship (12 GB RAM)";
-                recHeap = 7; recFps = 60; recScale = 1.0; recBcHalf = false;
-                recPhoneGfx = false; recPhoneLod = false; recDrs = false; recPreset = 3; presetLabel = "ULTRA / ALTO (PC)";
+                recHeap = 6; recFps = 60; recScale = 1.0; recBcHalf = false;
+                recPhoneGfx = false; recPhoneLod = true; recDrs = false; recPreset = 3; presetLabel = "ULTRA (PC Nitido Estavel)";
             } else if (ramGb >= 7.2) {
                 tier = "Alto Desempenho (8 GB RAM)";
                 recHeap = 5; recFps = 60; recScale = 0.90; recBcHalf = false;
-                recPhoneGfx = false; recPhoneLod = false; recDrs = true; recPreset = 2; presetLabel = "ALTO (Qualidade PC)";
+                recPhoneGfx = false; recPhoneLod = true; recDrs = true; recPreset = 2; presetLabel = "ALTO (Qualidade PC Estavel)";
             } else if (ramGb >= 5.2) {
                 tier = "Intermediario (6 GB RAM)";
                 recHeap = 4; recFps = 45; recScale = 0.75; recBcHalf = false;
-                recPhoneGfx = true; recPhoneLod = false; recDrs = true; recPreset = 1; presetLabel = "MEDIO (Equilibrado)";
+                recPhoneGfx = true; recPhoneLod = true; recDrs = true; recPreset = 1; presetLabel = "MEDIO (Equilibrado)";
             } else {
                 tier = "Entrada (4 GB RAM)";
                 recHeap = 3; recFps = 30; recScale = 0.60; recBcHalf = true;
@@ -1912,7 +2870,10 @@ public class MainActivity extends Activity {
 
             File filesRoot = getExternalFilesDir(null);
             if (filesRoot == null) filesRoot = getFilesDir();
-            applyGraphicsPreset(recPreset);
+
+            // Write preset silently without forcing Settings tab switch when running on first launch
+            int prevTab = activeTab;
+            applyGraphicsPreset(recPreset, true);
             JSONObject cfg = loadEngineConfig(filesRoot);
             cfg.put("android_heap_gb", recHeap);
             cfg.put("fps_limit", recFps);
@@ -1933,25 +2894,44 @@ public class MainActivity extends Activity {
                 .putBoolean("graphics_phone_lod", recPhoneLod)
                 .apply();
 
-            showSettingsTab();
+            if (isFirstRun || prevTab == 0) {
+                showHomeTab();
+            } else {
+                showSettingsTab();
+            }
 
-            String summary = "Aparelho: " + deviceName + "\n"
+            String summary = (isFirstRun
+                    ? "Bem-vindo ao GTA V Mobile BR!\nDetectamos automaticamente seu celular e ja aplicamos a configuracao exata recomendada:\n\n"
+                    : "")
+                + "Aparelho: " + deviceName + "\n"
                 + "Chipset: " + chip + "\n"
                 + String.format(java.util.Locale.US, "RAM Total: %.1f GB (%s)\n", ramGb, tier)
                 + String.format(java.util.Locale.US, "Tela: %.1f\" (%dx%d, sw%ddp)\n\n", diagIn, dm.widthPixels, dm.heightPixels, swDp)
-                + "Preset aplicado: " + presetLabel + "\n"
-                + "• Modo Grafico PC (sem phone_graphics): " + (!recPhoneGfx ? "LIGADO" : "Desligado") + "\n"
+                + "Configuracao Exata Aplicada:\n"
+                + "• Preset: " + presetLabel + "\n"
+                + "• Modo Grafico PC: " + (!recPhoneGfx ? "LIGADO (Qualidade PC)" : "Mobile (Otimizado)") + "\n"
                 + "• Memoria WASM: " + recHeap + " GB | Meta: " + recFps + " FPS\n"
                 + "• Resolucao: " + Math.round(recScale * 100) + "% (" + (recDrs ? "DRS Ligado" : "Fixa Nitida") + ")\n"
-                + "• Texturas/Shaders/Anisotropico/SSAO: ajustados em settings.xml\n"
+                + "• Texturas/Shaders/SSAO: salvos automaticamente\n"
                 + "• Layout HUD: " + hudPreset + " (Escala " + Math.round(hudScale * 100) + "%)";
 
-            new android.app.AlertDialog.Builder(this)
-                .setTitle("Configuracao Recomendada Aplicada!")
+            android.app.AlertDialog.Builder dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle(isFirstRun ? "★ Configuracao Recomendada Aplicada!" : "Configuracao Recomendada Aplicada!")
                 .setMessage(summary)
-                .setPositiveButton("OK", null)
-                .show();
-            log("applyRecommendedSettings: " + deviceName + " ram=" + ramGb + "GB heap=" + recHeap + "GB hud=" + hudPreset);
+                .setPositiveButton(isFirstRun ? "PERFEITO, CONTINUAR" : "OK", (d, w) -> {
+                    if (isFirstRun && pendingUpdateDialog && apkUpdateAvailable && !updatePromptShownThisSession) {
+                        pendingUpdateDialog = false;
+                        showApkUpdateDialog(false);
+                    }
+                });
+            if (isFirstRun) {
+                dlg.setNeutralButton("VER CONFIGURACOES", (d, w) -> {
+                    activeSettingsPage = 0;
+                    showSettingsTab();
+                });
+            }
+            dlg.show();
+            log("applyRecommendedSettings(firstRun=" + isFirstRun + "): " + deviceName + " ram=" + ramGb + "GB heap=" + recHeap + "GB hud=" + hudPreset);
         } catch (Exception e) {
             Toast.makeText(this, "Erro ao detectar aparelho: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
