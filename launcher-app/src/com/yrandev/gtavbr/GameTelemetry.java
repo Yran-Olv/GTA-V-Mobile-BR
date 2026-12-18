@@ -246,7 +246,7 @@ public class GameTelemetry {
     private static void runLoop(Activity act, Context ctx, File filesRoot, File logFile) {
         try {
             String chip = (Build.VERSION.SDK_INT >= 31) ? Build.SOC_MODEL : Build.HARDWARE;
-            append(logFile, "=== NOVA SESSAO GTA V MOBILE BR (v1.0.52-br) ===");
+            append(logFile, "=== NOVA SESSAO GTA V MOBILE BR (v1.0.53-br) ===");
             append(logFile, "Aparelho: " + Build.MANUFACTURER + " " + Build.MODEL
                 + " | Chip: " + chip + " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
             append(logFile, "Config: " + readConfigSummary(filesRoot));

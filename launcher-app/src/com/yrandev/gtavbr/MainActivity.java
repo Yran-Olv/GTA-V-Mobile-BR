@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String CURRENT_LAUNCHER_VERSION = "1.0.52-br";
-    private static final int CURRENT_VERSION_CODE = 80;
+    private static final String CURRENT_LAUNCHER_VERSION = "1.0.53-br";
+    private static final int CURRENT_VERSION_CODE = 81;
     private static final String MANIFEST_URL =
         "https://raw.githubusercontent.com/Yran-Olv/GTA-V-Mobile-BR/main/manifest_mods.json";
     private static final String BASE_URL_PREFIX =
@@ -557,30 +557,31 @@ public class MainActivity extends Activity {
         heroWrap.addView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        boolean compactHome = (apkUpdateAvailable && !remoteApkVersion.isEmpty());
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setGravity(Gravity.BOTTOM);
-        hero.setPadding(dp(22), dp(22), dp(22), dp(22));
+        hero.setPadding(dp(18), dp(compactHome ? 12 : 20), dp(18), dp(compactHome ? 12 : 20));
 
         TextView tag = new TextView(this);
         tag.setText("EDICAO LITE MODS (~9.9 GB) • PT-BR • SAVE 100%");
         tag.setTextColor(Color.parseColor("#34D399"));
-        tag.setTextSize(11);
+        tag.setTextSize(compactHome ? 10 : 11);
         tag.setTypeface(null, Typeface.BOLD);
         hero.addView(tag);
 
         TextView title = new TextView(this);
         title.setText("GRAND THEFT AUTO V");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(26);
+        title.setTextSize(compactHome ? 21 : 25);
         title.setTypeface(null, Typeface.BOLD);
-        title.setPadding(0, dp(4), 0, dp(6));
+        title.setPadding(0, dp(2), 0, dp(4));
         hero.addView(title);
 
         TextView desc = new TextView(this);
         desc.setText("Versao Lite otimizada para mods (-2 GB sem missoes/cutscenes), iniciando direto no Save 100% com legendas PT-BR, viaturas BR e modo Policia.");
         desc.setTextColor(Color.parseColor("#D1D5DB"));
-        desc.setTextSize(13);
+        desc.setTextSize(compactHome ? 11.5f : 12.5f);
         hero.addView(desc);
 
         heroWrap.addView(hero, new FrameLayout.LayoutParams(
@@ -596,22 +597,22 @@ public class MainActivity extends Activity {
         LinearLayout c1 = new LinearLayout(this);
         c1.setOrientation(LinearLayout.VERTICAL);
         c1.setGravity(Gravity.BOTTOM);
-        c1.setPadding(dp(18), dp(16), dp(18), dp(16));
+        c1.setPadding(dp(14), dp(compactHome ? 10 : 14), dp(14), dp(compactHome ? 10 : 14));
         LinearLayout.LayoutParams c1Lp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        c1Lp.bottomMargin = dp(10);
+        c1Lp.bottomMargin = dp(8);
 
         TextView c1Title = new TextView(this);
         c1Title.setText("STATUS DO JOGO");
         c1Title.setTextColor(Color.WHITE);
-        c1Title.setTextSize(15);
+        c1Title.setTextSize(compactHome ? 13.5f : 15);
         c1Title.setTypeface(null, Typeface.BOLD);
         c1.addView(c1Title);
 
         gameStatusValue = new TextView(this);
         gameStatusValue.setTextColor(Color.parseColor("#D1D5DB"));
-        gameStatusValue.setTextSize(12);
-        gameStatusValue.setPadding(0, dp(4), 0, 0);
+        gameStatusValue.setTextSize(compactHome ? 11 : 12);
+        gameStatusValue.setPadding(0, dp(3), 0, 0);
         c1.addView(gameStatusValue);
         FrameLayout c1Wrap = wrapCardWithArt("card_status.png", c1);
         c1Wrap.setOnClickListener(v -> {
@@ -624,21 +625,21 @@ public class MainActivity extends Activity {
         LinearLayout c2 = new LinearLayout(this);
         c2.setOrientation(LinearLayout.VERTICAL);
         c2.setGravity(Gravity.BOTTOM);
-        c2.setPadding(dp(18), dp(16), dp(18), dp(16));
+        c2.setPadding(dp(14), dp(compactHome ? 10 : 14), dp(14), dp(compactHome ? 10 : 14));
         LinearLayout.LayoutParams c2Lp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
 
         TextView c2Title = new TextView(this);
         c2Title.setText("MODS & PACKS BR");
         c2Title.setTextColor(Color.WHITE);
-        c2Title.setTextSize(15);
+        c2Title.setTextSize(compactHome ? 13.5f : 15);
         c2Title.setTypeface(null, Typeface.BOLD);
         c2.addView(c2Title);
 
         modsStatusValue = new TextView(this);
         modsStatusValue.setTextColor(Color.parseColor("#D1D5DB"));
-        modsStatusValue.setTextSize(12);
-        modsStatusValue.setPadding(0, dp(4), 0, 0);
+        modsStatusValue.setTextSize(compactHome ? 11 : 12);
+        modsStatusValue.setPadding(0, dp(3), 0, 0);
         c2.addView(modsStatusValue);
 
         FrameLayout c2Wrap = wrapCardWithArt("card_mods.png", c2);
@@ -2311,10 +2312,7 @@ public class MainActivity extends Activity {
             }
             Uri apkUri;
             if (Build.VERSION.SDK_INT >= 24) {
-                Class<?> fpClass = Class.forName("androidx.core.content.FileProvider");
-                java.lang.reflect.Method getUriMethod = fpClass.getMethod(
-                    "getUriForFile", android.content.Context.class, String.class, File.class);
-                apkUri = (Uri) getUriMethod.invoke(null, this, "com.playgta5.launcher.updatefiles", apkFile);
+                apkUri = ApkUpdateProvider.uriForApk(apkFile);
             } else {
                 apkUri = Uri.fromFile(apkFile);
             }
@@ -2322,7 +2320,7 @@ public class MainActivity extends Activity {
             install.setDataAndType(apkUri, "application/vnd.android.package-archive");
             install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(install);
-            log("installDownloadedApk: instalador aberto para " + apkFile.getAbsolutePath());
+            log("installDownloadedApk: instalador aberto via ApkUpdateProvider para " + apkFile.getAbsolutePath());
         } catch (Throwable t) {
             log("installDownloadedApk ERRO: " + android.util.Log.getStackTraceString(t));
             Toast.makeText(this, "Erro ao abrir instalador do APK: " + t.getMessage(), Toast.LENGTH_LONG).show();
