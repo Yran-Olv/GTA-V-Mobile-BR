@@ -23,14 +23,15 @@ import java.lang.reflect.Field;
 import java.util.HashSet;
 
 /**
- * Floating native Android quick-access Police BR button (vector shield + PM) + full-name panel
- * attached directly into dev.muguet.GameActivity.overlay (the TYPE_APPLICATION_PANEL HUD window)
- * so touches are ALWAYS received above TouchControls.
+ * Floating native Android quick-access Police BR button (vector shield + PM) + 10-action panel
+ * attached directly into dev.muguet.GameActivity.overlay (TYPE_APPLICATION_PANEL HUD window).
+ * Communicates with policia_br.ysc via 100%-reliable timed pulses on "PageDown" (control 207).
  */
 public class PoliceOverlay {
 
     private static final String TAG = "GTAVBR-PM";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile boolean sendingPulse = false;
 
     public static void attach(final Activity act) {
         if (act == null) return;
@@ -96,24 +97,35 @@ public class PoliceOverlay {
         return gd;
     }
 
+    /**
+     * Sends a timed hold pulse on "PageDown" (control 207 = INPUT_FRONTEND_LT),
+     * decoded by __TICK_PM_PULSE() in policia_br.ysc with 100% reliability in Story Mode.
+     */
     @SuppressWarnings("unchecked")
-    private static void sendGameKey(final Activity act, final String domCode, final String label) {
+    private static void sendTimedPmPulse(final Activity act, final int holdMs, final String label) {
+        if (sendingPulse) {
+            try { Toast.makeText(act, "Aguarde o comando anterior...", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+            return;
+        }
         try {
             Field f = act.getClass().getDeclaredField("keyboardKeys");
             f.setAccessible(true);
             final HashSet<String> keys = (HashSet<String>) f.get(act);
             if (keys != null) {
-                keys.add(domCode);
-                Log.i(TAG, "sendGameKey DOWN: " + domCode + " (" + label + ")");
+                sendingPulse = true;
+                keys.add("PageDown");
+                Log.i(TAG, "sendTimedPmPulse START: PageDown " + holdMs + "ms (" + label + ")");
                 MAIN.postDelayed(() -> {
                     try {
-                        keys.remove(domCode);
-                        Log.i(TAG, "sendGameKey UP: " + domCode);
+                        keys.remove("PageDown");
+                        Log.i(TAG, "sendTimedPmPulse END: PageDown " + holdMs + "ms (" + label + ")");
                     } catch (Throwable ignored) {}
-                }, 220);
+                    MAIN.postDelayed(() -> sendingPulse = false, 80);
+                }, holdMs);
             }
         } catch (Throwable t) {
-            Log.e(TAG, "sendGameKey error: " + t.getMessage());
+            sendingPulse = false;
+            Log.e(TAG, "sendTimedPmPulse error: " + t.getMessage());
         }
     }
 
@@ -136,7 +148,7 @@ public class PoliceOverlay {
             overlay.setTranslationZ(dp(act, 32));
         }
 
-        // 1. Dedicated Police BR circular button with crisp vector Shield icon + PM label
+        // 1. Dedicated Police BR circular button (positioned clear of car Headlights & Radio icons!)
         final LinearLayout pmToggle = new LinearLayout(act);
         pmToggle.setOrientation(LinearLayout.VERTICAL);
         pmToggle.setGravity(Gravity.CENTER);
@@ -160,14 +172,15 @@ public class PoliceOverlay {
         FrameLayout.LayoutParams toggleLp = new FrameLayout.LayoutParams(btnSize, btnSize);
         toggleLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         toggleLp.topMargin = dp(act, 10);
-        pmToggle.setTranslationX(dp(act, 134));
+        // Shifted right of Headlights & Radio icons in vehicles (+198dp from center)
+        pmToggle.setTranslationX(dp(act, 198));
         overlay.addView(pmToggle, toggleLp);
 
-        // 2. Expandable Full-Name Police BR Panel (Abordagem & Apoio)
+        // 2. Expandable Full-Name Police BR Panel (10 actions over reliable PageDown pulse protocol)
         final LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(makeRoundBg(act, Color.parseColor("#EB0B1220"), Color.parseColor("#CC3B82F6"), 12));
-        panel.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 12));
+        panel.setBackground(makeRoundBg(act, Color.parseColor("#EE0B1220"), Color.parseColor("#CC3B82F6"), 12));
+        panel.setPadding(dp(act, 12), dp(act, 9), dp(act, 12), dp(act, 10));
         panel.setVisibility(View.GONE);
         panel.setClickable(true);
         panel.setFocusable(false);
@@ -176,7 +189,7 @@ public class PoliceOverlay {
         LinearLayout header = new LinearLayout(act);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(act, 4), 0, dp(act, 2), dp(act, 8));
+        header.setPadding(dp(act, 4), 0, dp(act, 2), dp(act, 7));
 
         TextView title = new TextView(act);
         title.setText("POLICIA BR - ABORDAGEM & APOIO");
@@ -199,14 +212,18 @@ public class PoliceOverlay {
         header.addView(closeBtn, new LinearLayout.LayoutParams(dp(act, 28), dp(act, 26)));
         panel.addView(header);
 
-        // 2-column grid of full-name action buttons
+        // 2-column grid of all 10 Police BR actions mapped to exact PageDown hold ms (100..1000ms)
         final String[][] actions = {
-            {"Nova Ocorrencia COPOM",    "PageDown", "#1E40AF"},
-            {"Dar Voz de Prisao",        "KeyY",     "#0369A1"},
-            {"Prender / Algemar",        "KeyU",     "#0F766E"},
-            {"Reforco PM (Viatura)",     "KeyK",     "#1D4ED8"},
-            {"Apoio Tatico (ROTA/BAEP)", "KeyN",     "#4338CA"},
-            {"Apoio Aereo (Aguia)",      "Numpad9",  "#6D28D9"},
+            {"Nova Ocorrencia COPOM",    "100",  "#1E40AF"},
+            {"Cancelar Ocorrencia",      "200",  "#7F1D1D"},
+            {"Dar Voz de Prisao",        "300",  "#0369A1"},
+            {"Revistar Suspeito",        "400",  "#B45309"},
+            {"Prender / Algemar",        "500",  "#0F766E"},
+            {"Parceiro PM (No Carro)",   "600",  "#047857"},
+            {"Reforco PM (Viatura)",     "700",  "#1D4ED8"},
+            {"Apoio Tatico (ROTA/BAEP)", "800",  "#4338CA"},
+            {"Apoio Aereo (Aguia)",      "900",  "#6D28D9"},
+            {"SAMU (Curar + Municao)",   "1000", "#15803D"},
         };
 
         for (int i = 0; i < actions.length; i += 2) {
@@ -214,11 +231,11 @@ public class PoliceOverlay {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = (i + 2 < actions.length) ? dp(act, 6) : 0;
+            rlp.bottomMargin = (i + 2 < actions.length) ? dp(act, 5) : 0;
 
             for (int c = 0; c < 2 && (i + c) < actions.length; c++) {
                 final String label = actions[i + c][0];
-                final String keyCode = actions[i + c][1];
+                final int holdMs = Integer.parseInt(actions[i + c][1]);
                 final int bgCol = Color.parseColor(actions[i + c][2]);
 
                 Button b = new Button(act);
@@ -229,11 +246,11 @@ public class PoliceOverlay {
                 b.setAllCaps(false);
                 b.setFocusable(false);
                 b.setBackground(makeRoundBg(act, bgCol, Color.parseColor("#88FFFFFF"), 8));
-                b.setPadding(dp(act, 10), dp(act, 9), dp(act, 10), dp(act, 9));
+                b.setPadding(dp(act, 10), dp(act, 8), dp(act, 10), dp(act, 8));
                 b.setMinHeight(0);
                 b.setMinimumHeight(0);
                 b.setOnClickListener(v -> {
-                    sendGameKey(act, keyCode, label);
+                    sendTimedPmPulse(act, holdMs, label);
                     panel.setVisibility(View.GONE);
                     pmToggle.setBackground(makeCircleBg(act, Color.parseColor("#DD1D4ED8"), Color.parseColor("#EE93C5FD")));
                     try {
@@ -241,7 +258,7 @@ public class PoliceOverlay {
                     } catch (Throwable ignored) {}
                 });
 
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 184), LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 186), LinearLayout.LayoutParams.WRAP_CONTENT);
                 if (c == 0) blp.rightMargin = dp(act, 8);
                 row.addView(b, blp);
             }
@@ -251,7 +268,7 @@ public class PoliceOverlay {
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         panelLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        panelLp.topMargin = dp(act, 64);
+        panelLp.topMargin = dp(act, 62);
         overlay.addView(panel, panelLp);
 
         pmToggle.setOnClickListener(v -> {

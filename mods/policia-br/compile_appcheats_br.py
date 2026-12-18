@@ -499,8 +499,8 @@ def build_appcheats():
     s.call("__ENSURE_POLICIA_RUNNING")
     s.label(l_no_autostart)
 
-    # Request needed pm_b0..b3 scripts first
-    for b in range(4):
+    # Request needed pm_b0..b4 scripts first (5-bit IPC -> commands 1..31!)
+    for b in range(5):
         l_sb = s.new_label(f"req_b{b}")
         s.load_local(0); s.push_int(1 << b); s.iand(); s.jz(l_sb)
         s.push_str(f"pm_b{b}"); s.native("REQUEST_SCRIPT", 1, 0)
@@ -508,7 +508,7 @@ def build_appcheats():
 
     # Wait briefly until requested bits are loaded
     s.native("GET_GAME_TIMER", 0, 1); s.push_int(2000); s.iadd(); s.store_local(3)
-    for b in range(4):
+    for b in range(5):
         l_wb = s.new_label(f"wb{b}")
         l_wd = s.new_label(f"wd{b}")
         s.load_local(0); s.push_int(1 << b); s.iand(); s.jz(l_wd)
@@ -520,7 +520,7 @@ def build_appcheats():
         s.label(l_wd)
 
     # Spawn all needed bit scripts in the SAME single frame (zero WAIT between them!)
-    for b in range(4):
+    for b in range(5):
         l_sp = s.new_label(f"sp_b{b}")
         s.load_local(0); s.push_int(1 << b); s.iand(); s.jz(l_sp)
         s.push_str(f"pm_b{b}"); s.push_int(128); s.native("START_NEW_SCRIPT", 2, 1); s.drop()
@@ -1079,7 +1079,9 @@ def build_appcheats():
     # --- SCR_PM_BACKUP (13) ---
     s.label(slbls[SCR_PM_BACKUP])
     add_row("Dar Voz de Prisao (Render)",      ACT_IPC_CMD,  8, 0, 8)
+    add_row("Revistar Suspeito (Busca)",       ACT_IPC_CMD, 17, 0, 8)
     add_row("Prender / Algemar Suspeito",      ACT_IPC_CMD,  9, 0, 8)
+    add_row("Parceiro PM (Entra no Carro)",    ACT_IPC_CMD, 16, 0, 3)
     add_row("Reforco PM (Viatura + 2 PMs)",    ACT_IPC_CMD, 10, 0, 3)
     add_row("Apoio Tatico (ROTA/BAEP + 4)",    ACT_IPC_CMD, 11, 0, 3)
     add_row("Apoio Aereo (Helicoptero Aguia)", ACT_IPC_CMD, 12, 0, 3)
@@ -1274,7 +1276,7 @@ def main():
     print(f"  policia_br.ysc OK: {len(pb_blob)} B, sys_flags={hex(pb_sf)}")
 
     add_map = {"policia_br.ysc": (pb_blob, pb_sf, pb_gf)}
-    for b in range(4):
+    for b in range(5):
         bit_blob, bit_sf, bit_gf = build_pm_bit(b)
         add_map[f"pm_b{b}.ysc"] = (bit_blob, bit_sf, bit_gf)
         print(f"  pm_b{b}.ysc OK: {len(bit_blob)} B")

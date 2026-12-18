@@ -1,8 +1,8 @@
 {
-  "launcher_version": "1.0.48-br",
-  "launcher_version_code": 76,
-  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.48.apk",
-  "launcher_changelog": "Todos os emojis removidos e substituidos por icones vetoriais nativos nitidos (UiIcons) na launcher e no botao escudo PM, alem do Save 100% garantido em instalacao limpa, correcao FUSE no download e protecao anti-crash WASM 768MB.",
+  "launcher_version": "1.0.49-br",
+  "launcher_version_code": 77,
+  "launcher_apk_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/apk/GTA_5_Launcher_v1.0.49.apk",
+  "launcher_changelog": "Painel PM completo (10 acoes funcionando 100% via pulso sincronizado): Parceiro PM que entra no seu carro e da cobertura, Revistar Suspeito (Busca Pessoal), Dar Voz de Prisao, Prender/Algemar, Reforcos, Aguia, SAMU e botao PM reposicionado fora dos icones do carro.",
   "repo": "https://github.com/Yran-Olv/GTA-V-Mobile-BR",
   "lite_edition": {
     "version": "1.0.0",
@@ -30,8 +30,8 @@
     {
       "id": "policia-br-script",
       "name": "Policia BR: Modo Patrulha (Mini-LSPDFR)",
-      "version": "1.5.0",
-      "description": "Script nativo .ysc: Patrulha manual (sem eventos automaticos), celular reposicionado fora dos botoes quando dentro do carro, Menu LSPDFR BR 0.4 na Delegacia e 6 fardas BR.",
+      "version": "1.6.0",
+      "description": "Script nativo .ysc: Todos os 10 botoes do painel PM 100% sincronizados, Parceiro PM que entra no seu carro, Revistar Suspeito (Busca Pessoal), patrulha manual sem eventos automaticos e celular fora dos botoes no carro.",
       "size_mb": 0.3,
       "download_url": "https://huggingface.co/datasets/yranolv/GTA-V-Mobile-BR/resolve/main/mods/script_wasm_policia.rpf"
     },

@@ -51,8 +51,14 @@ S_PH_MOVED        = 39  # 1 se celular foi movido por estar no carro
 S_PH_ORIG_X       = 40  # X original do celular a pe
 S_PH_ORIG_Y       = 41  # Y original do celular a pe
 S_PH_ORIG_Z       = 42  # Z original do celular a pe
+S_PM_HOLD_START   = 43  # GET_GAME_TIMER() quando PageDown (207) iniciou pulso
+S_PARTNER_0       = 44  # Parceiro PM 1 (entra no carro do jogador)
+S_PARTNER_1       = 45  # Parceiro PM 2 (banco traseiro)
+S_PT_BLIP_0       = 46  # Blip Parceiro 1
+S_PT_BLIP_1       = 47  # Blip Parceiro 2
+S_STOPPED_PED     = 48  # Pedestre/criminoso abordado na rua (StopThePed)
 
-STATIC_COUNT = 45
+STATIC_COUNT = 54
 
 DP_EUP_PRESETS = [
     ("Farda: PMESP Patrulha",
@@ -141,6 +147,12 @@ def build_policia_br():
     s.push_int(0); s.store_static(S_MENU_SEL)
     s.push_int(0); s.store_static(S_MENU_NAV_T)
     s.push_int(0); s.store_static(S_PH_MOVED)
+    s.push_int(0); s.store_static(S_PM_HOLD_START)
+    s.push_int(0); s.store_static(S_PARTNER_0)
+    s.push_int(0); s.store_static(S_PARTNER_1)
+    s.push_int(0); s.store_static(S_PT_BLIP_0)
+    s.push_int(0); s.store_static(S_PT_BLIP_1)
+    s.push_int(0); s.store_static(S_STOPPED_PED)
 
     # Create Police Station blip (Mission Row DP Central)
     s.push_float(428.0); s.push_float(-981.0); s.push_float(30.7)
@@ -169,58 +181,27 @@ def build_policia_br():
     s.push_int(0)
     s.native("WAIT", 1, 0)
 
-    # 1. Check 4-bit IPC command bus (pm_b0..pm_b3)
+    # 1. Check 5-bit IPC command bus (pm_b0..pm_b4 -> 1..31)
     s.call("__READ_IPC")
     s.store_local(3)
     lbl_no_ipc = s.new_label("no_ipc")
     s.load_local(3)
     s.push_int(0)
     s.igt_jz(lbl_no_ipc)
-    # Wait 1 frame so all IPC bits settle, re-read exact 4-bit value, clear bus, dispatch
+    # Wait 1 frame so all IPC bits settle, re-read exact 5-bit value, clear bus, dispatch
     s.push_int(0)
     s.native("WAIT", 1, 0)
     s.call("__READ_IPC")
     s.store_local(3)
-    for b in range(4):
+    for b in range(5):
         s.push_str(f"pm_b{b}")
         s.native("TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME", 1, 0)
     s.load_local(3)
     s.call("__HANDLE_CMD")
     s.label(lbl_no_ipc)
 
-    # 1b. Quick-access buttons from the TouchControls gear panel (PM, VOZ, ALG, REF, TAT, AGU)
-    # Using IS_DISABLED_CONTROL_JUST_PRESSED so they work on foot, in car, and in Story Mode!
-    quick_keys = [
-        ([207],      -1),  # PM (PageDown): random callout if idle, else toggle auto-patrol
-        ([246],       8),  # VOZ (KeyY): Dar Voz de Prisao
-        ([303, 247],  9),  # ALG (KeyU): Prender / Algemar
-        ([311],      10),  # REF (KeyK): Reforco PM (Viatura + 2)
-        ([249, 20],  11),  # TAT (KeyN): Apoio Tatico ROTA/BAEP (4)
-        ([118],      12),  # AGU (Numpad9): Apoio Aereo Aguia (Heli)
-    ]
-    for q_idx, (ctrls, cmd_id) in enumerate(quick_keys):
-        lbl_q_hit = s.new_label(f"qk_hit_{q_idx}")
-        lbl_q_end = s.new_label(f"qk_end_{q_idx}")
-        for ci in ctrls:
-            s.push_int(0); s.push_int(ci)
-            s.native("IS_DISABLED_CONTROL_JUST_PRESSED", 2, 1)
-            s.inot(); s.jz(lbl_q_hit)
-        s.j(lbl_q_end)
-        s.label(lbl_q_hit)
-        if cmd_id == -1:
-            # PM button: if no active callout -> start random callout 1..5; else cancel/toggle
-            lbl_pm_idle = s.new_label("qk_pm_idle")
-            s.load_static(S_ACTIVE_CALL); s.push_int(0); s.ieq_jz(lbl_pm_idle)
-            s.push_int(2); s.push_int(7)
-            s.native("GET_RANDOM_INT_IN_RANGE", 2, 1)
-            s.call("__HANDLE_CMD")
-            s.j(lbl_q_end)
-            s.label(lbl_pm_idle)
-            s.push_int(1); s.call("__HANDLE_CMD")
-        else:
-            s.push_int(cmd_id)
-            s.call("__HANDLE_CMD")
-        s.label(lbl_q_end)
+    # 1b. Reliable single-wire PageDown (207) timed-pulse decoder for floating PM Overlay (all 10 actions!)
+    s.call("__TICK_PM_PULSE")
 
     # 1c. Native LSPDFR Police Station Marker + Menu + Smart In-Car Phone Position (60 FPS)
     s.call("__TICK_STATION_MENU")
@@ -278,12 +259,12 @@ def build_policia_br():
     s.ret(0, 0)
 
     # =========================================================
-    # __READ_IPC() -> returns 4-bit command 0..15 from pm_b0..pm_b3
+    # __READ_IPC() -> returns 5-bit command 0..31 from pm_b0..pm_b4
     # locals: 2 = acc
     # =========================================================
     s.func("__READ_IPC", params=0, num_locals=1)
     s.push_int(0); s.store_local(2)
-    for b in range(4):
+    for b in range(5):
         l_nb = s.new_label(f"ipc_nb{b}")
         s.push_hash(f"pm_b{b}")
         s.native("GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH", 1, 1)
@@ -479,9 +460,9 @@ def build_policia_br():
     # __CLEANUP_BACKUP()
     # =========================================================
     s.func("__CLEANUP_BACKUP", params=0, num_locals=0)
-    for b_st in (S_BK_BLIP_0, S_BK_BLIP_1):
+    for b_st in (S_BK_BLIP_0, S_BK_BLIP_1, S_PT_BLIP_0, S_PT_BLIP_1):
         emit_remove_blip_static(b_st)
-    for p_st in (S_BK_PED_0, S_BK_PED_1, S_BK_PED_2, S_BK_PED_3, S_BK_PED_4, S_BK_PED_5):
+    for p_st in (S_BK_PED_0, S_BK_PED_1, S_BK_PED_2, S_BK_PED_3, S_BK_PED_4, S_BK_PED_5, S_PARTNER_0, S_PARTNER_1):
         emit_release_ped_static(p_st)
     for v_st in (S_BK_VEH_0, S_BK_VEH_1):
         emit_release_veh_static(v_st)
@@ -858,21 +839,15 @@ def build_policia_br():
     s.call("__CMD_SURRENDER")
     s.label(lbl_no_aim)
 
-    # Auto-arrest when suspect already surrendered AND player walks within 3.0m!
-    lbl_no_arr = s.new_label("no_arr")
-    s.load_static(S_SURRENDERED); s.push_int(1); s.ieq_jz(lbl_no_arr)
-    s.load_local(4); s.push_float(3.0); s.flt(); s.jz(lbl_no_arr)
-    s.call("__CMD_ARREST")
-    s.label(lbl_no_arr)
-
+    # Keep surrendered suspect standing with hands up so player can walk up and FRISK before arresting!
     s.label(lbl_tc_end)
     s.ret(0, 0)
 
     # =========================================================
-    # __CMD_SURRENDER() — Dar Voz de Prisao (StopThePed!)
-    # locals: 2=did_any, 3=ped, 4=veh, 5=dist
+    # __CMD_SURRENDER() — Dar Voz de Prisao (StopThePed: callout suspects OR any nearby NPC!)
+    # locals: 2=did_any, 3=ped, 4=veh, 5=dist, 6..8=ppos, 9=closest
     # =========================================================
-    s.func("__CMD_SURRENDER", params=0, num_locals=4)
+    s.func("__CMD_SURRENDER", params=0, num_locals=8)
     s.push_int(0); s.store_local(2)
     for p_st in (S_SUS_PED_0, S_SUS_PED_1, S_SUS_PED_2):
         l_nxt = s.new_label("sur_n")
@@ -882,7 +857,6 @@ def build_policia_br():
         s.load_local(3); s.call("__DIST_TO_PLAYER"); s.store_local(5)
         s.load_local(5); s.push_float(55.0); s.flt(); s.jz(l_nxt)
 
-        # If in vehicle, stop vehicle and exit first
         l_onfoot = s.new_label("sur_of")
         s.load_local(3); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_onfoot)
         s.load_local(3); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(4)
@@ -900,20 +874,42 @@ def build_policia_br():
         s.push_int(1); s.store_local(2)
         s.label(l_nxt)
 
+    # Fallback: if no callout suspect nearby, stop closest pedestrian/criminal on the street (<20m)!
+    l_sur_chk = s.new_label("sur_chk")
+    s.load_local(2); s.push_int(0); s.ieq_jz(l_sur_chk)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(1); s.native("GET_ENTITY_COORDS", 2, 3); s.store_vec3_local(6)
+    s.push_int(0); s.store_local(9)
+    s.load_vec3_local(6); s.push_float(20.0); s.push_int(1); s.push_int(0); s.addr_local(9); s.push_int(0); s.push_int(1); s.push_int(-1)
+    s.native("GET_CLOSEST_PED", 10, 1); s.jz(l_sur_chk)
+    s.load_local(9); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_sur_chk)
+    s.load_local(9); s.native("PLAYER_PED_ID", 0, 1); s.ine(); s.jz(l_sur_chk)
+    s.load_local(9); s.load_static(S_PARTNER_0); s.ine(); s.jz(l_sur_chk)
+    s.load_local(9); s.load_static(S_PARTNER_1); s.ine(); s.jz(l_sur_chk)
+    s.load_local(9); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_sur_chk)
+    s.load_local(9); s.store_static(S_STOPPED_PED)
+    s.load_local(9); s.native("CLEAR_PED_TASKS_IMMEDIATELY", 1, 0)
+    s.load_local(9); s.push_int(1); s.native("REMOVE_ALL_PED_WEAPONS", 2, 0)
+    s.load_local(9); s.push_int(1); s.native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 2, 0)
+    s.load_local(9); s.push_int(1); s.native("SET_PED_KEEP_TASK", 2, 0)
+    s.load_local(9); s.push_int(60000); s.native("PLAYER_PED_ID", 0, 1); s.push_int(-1); s.push_int(0)
+    s.native("TASK_HANDS_UP", 5, 0)
+    s.push_int(1); s.store_local(2)
+    s.label(l_sur_chk)
+
     lbl_sur_none = s.new_label("sur_none")
     s.load_local(2); s.jz(lbl_sur_none)
     s.push_int(1); s.store_static(S_SURRENDERED)
     s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
     emit_notify_str(s, "~b~PM:~w~ Parado! Policia! Maos para cima!")
-    emit_sub_str(s, "~b~SUSPEITO RENDIDO!~w~ Aproxime-se (3m) ou use 'Prender Suspeito' no celular!", 5500)
+    emit_sub_str(s, "~b~ABORDADO!~w~ Use 'Revistar Suspeito' ou 'Prender / Algemar' no botao PM!", 5500)
     s.ret(0, 0)
 
     s.label(lbl_sur_none)
-    emit_notify_str(s, "~y~PM:~w~ Nenhum suspeito proximo (<55m) para dar voz de prisao.")
+    emit_notify_str(s, "~y~PM:~w~ Nenhum suspeito ou cidadao proximo (<20m) para abordar.")
     s.ret(0, 0)
 
     # =========================================================
-    # __CMD_ARREST() — Prender / Algemar Suspeito!
+    # __CMD_ARREST() — Prender / Algemar (callout suspects OR stopped street ped!)
     # locals: 2=did_any, 3=ped, 4=dist
     # =========================================================
     s.func("__CMD_ARREST", params=0, num_locals=3)
@@ -933,15 +929,31 @@ def build_policia_br():
         s.push_int(1); s.store_local(2)
         s.label(l_nxt)
 
+    # Also arrest stopped street ped if within 18m!
+    l_arr_st = s.new_label("arr_st")
+    s.load_local(2); s.push_int(0); s.ieq_jz(l_arr_st)
+    s.load_static(S_STOPPED_PED); s.store_local(3)
+    s.load_local(3); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_arr_st)
+    s.load_local(3); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_arr_st)
+    s.load_local(3); s.call("__DIST_TO_PLAYER"); s.store_local(4)
+    s.load_local(4); s.push_float(18.0); s.flt(); s.jz(l_arr_st)
+    s.load_local(3); s.native("CLEAR_PED_TASKS_IMMEDIATELY", 1, 0)
+    s.addr_static(S_STOPPED_PED); s.native("DELETE_PED", 1, 0)
+    s.push_int(0); s.store_static(S_STOPPED_PED)
+    s.push_int(1); s.store_local(2)
+    s.label(l_arr_st)
+
     lbl_arr_none = s.new_label("arr_none")
     s.load_local(2); s.jz(lbl_arr_none)
     s.push_int(0); s.store_static(S_SURRENDERED)
+    s.load_static(S_ARRESTS); s.push_int(1); s.iadd(); s.store_static(S_ARRESTS)
     s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
     emit_notify_str(s, "~g~COPOM:~w~ Suspeito algemado e encaminhado ao DP!")
+    emit_sub_str(s, "~g~PRISAO EFETUADA!~w~ Suspeito recolhido pela viatura de transporte.", 4500)
     s.ret(0, 0)
 
     s.label(lbl_arr_none)
-    emit_notify_str(s, "~y~PM:~w~ Aproxime-se mais do suspeito (<22m) para prender!")
+    emit_notify_str(s, "~y~PM:~w~ Aproxime-se (<18m) e de voz de prisao antes de algemar!")
     s.ret(0, 0)
 
     # =========================================================
@@ -1118,10 +1130,10 @@ def build_policia_br():
     # 15 = Sair de Servico (Clean Shutdown!)
     # =========================================================
     s.func("__HANDLE_CMD", params=1, num_locals=0)
-    cmd_lbls = {k: s.new_label(f"cmd{k}") for k in range(1, 16)}
+    cmd_lbls = {k: s.new_label(f"cmd{k}") for k in range(1, 18)}
     l_end = s.new_label("cmd_end")
     s.load_local(0)
-    s.switch([(k, cmd_lbls[k]) for k in range(1, 16)])
+    s.switch([(k, cmd_lbls[k]) for k in range(1, 18)])
     s.j(l_end)
 
     # 1: Toggle Auto-Patrol
@@ -1186,6 +1198,16 @@ def build_policia_br():
     s.push_int(5); s.native("SET_MAX_WANTED_LEVEL", 1, 0)
     s.native("PLAYER_ID", 0, 1); s.push_int(0); s.native("SET_POLICE_IGNORE_PLAYER", 2, 0)
     emit_notify_str(s, "~y~COPOM PM:~w~ Voce saiu de servico. Va ate a Delegacia (E) para retornar!")
+    s.j(l_end)
+
+    # 16: Chamar Parceiro PM (entra na viatura do jogador e ajuda no combate!)
+    s.label(cmd_lbls[16])
+    s.call("__CMD_PARTNER")
+    s.j(l_end)
+
+    # 17: Revistar Suspeito / Pedestre (Busca Pessoal StopThePed!)
+    s.label(cmd_lbls[17])
+    s.call("__CMD_SEARCH")
 
     s.label(l_end)
     s.ret(1, 0)
@@ -1638,6 +1660,267 @@ def build_policia_br():
     s.native("SET_MOBILE_PHONE_POSITION", 3, 0)
 
     s.label(l_ph_end)
+    s.ret(0, 0)
+
+    # =========================================================
+    # __TICK_PM_PULSE() -> 100% reliable single-wire PageDown (207) timed-pulse decoder!
+    # PoliceOverlay.java holds "PageDown" for slot*100ms (100..1000ms).
+    # locals: 2=pressed, 3=now, 4=dt
+    # =========================================================
+    s.func("__TICK_PM_PULSE", params=0, num_locals=3)
+    l_pp_end = s.new_label("pp_end")
+    l_pp_rel = s.new_label("pp_rel")
+    s.push_int(0); s.push_int(207); s.native("IS_DISABLED_CONTROL_PRESSED", 2, 1); s.store_local(2)
+    s.load_local(2); s.jz(l_pp_rel)
+    # Key is currently held: record start timestamp if not already recording
+    s.load_static(S_PM_HOLD_START); s.push_int(0); s.ieq_jz(l_pp_end)
+    s.native("GET_GAME_TIMER", 0, 1); s.store_static(S_PM_HOLD_START)
+    s.j(l_pp_end)
+
+    # Key released: if we were recording, decode hold duration dt into exact command!
+    s.label(l_pp_rel)
+    s.load_static(S_PM_HOLD_START); s.push_int(0); s.igt_jz(l_pp_end)
+    s.native("GET_GAME_TIMER", 0, 1); s.load_static(S_PM_HOLD_START); s.isub(); s.store_local(4)
+    s.push_int(0); s.store_static(S_PM_HOLD_START)
+
+    # Dispatch buckets (100ms apart, +/-50ms margin — rock solid at 25..120 FPS!):
+    # <150: Nova Ocorrencia COPOM (random 1..5)
+    # 150..249: Cancelar Ocorrencia (7)
+    # 250..349: Dar Voz de Prisao (8)
+    # 350..449: Revistar Suspeito (17)
+    # 450..549: Prender / Algemar (9)
+    # 550..649: Parceiro PM no Carro (16)
+    # 650..749: Reforco PM Viatura (10)
+    # 750..849: Apoio Tatico ROTA/BAEP (11)
+    # 850..949: Apoio Aereo Aguia (12)
+    # >=950:    SAMU Curar + Municao (13)
+    buckets = [
+        (150, -1),
+        (250,  7),
+        (350,  8),
+        (450, 17),
+        (550,  9),
+        (650, 16),
+        (750, 10),
+        (850, 11),
+        (950, 12),
+    ]
+    for thresh, cid in buckets:
+        l_nxt = s.new_label(f"ppb_{thresh}")
+        s.load_local(4); s.push_int(thresh); s.ilt_jz(l_nxt)
+        if cid == -1:
+            s.push_int(2); s.push_int(7); s.native("GET_RANDOM_INT_IN_RANGE", 2, 1)
+            s.call("__HANDLE_CMD")
+        else:
+            s.push_int(cid); s.call("__HANDLE_CMD")
+        s.j(l_pp_end)
+        s.label(l_nxt)
+    # >= 950ms -> SAMU (13)
+    s.push_int(13); s.call("__HANDLE_CMD")
+
+    s.label(l_pp_end)
+    s.ret(0, 0)
+
+    # =========================================================
+    # __CMD_PARTNER() -> Spawns up to 2 PM partners who join player's group & enter your car!
+    # locals: 2=slot_idx(0/1/2=recall), 3=ped_hash, 4=ped, 5=veh, 6=seat, 7=grp, 8..10=pos, 11=spd
+    # =========================================================
+    s.func("__CMD_PARTNER", params=0, num_locals=10)
+    l_pt_end = s.new_label("pt_end")
+    l_pt_try1 = s.new_label("pt_try1")
+    l_pt_recall = s.new_label("pt_recall")
+    l_pt_spawn = s.new_label("pt_spawn")
+
+    # Configure player group first
+    s.native("PLAYER_ID", 0, 1); s.native("GET_PLAYER_GROUP", 1, 1); s.store_local(7)
+    s.load_local(7); s.push_int(0); s.native("SET_GROUP_FORMATION", 2, 0)
+    s.load_local(7); s.push_float(999.0); s.native("SET_GROUP_SEPARATION_RANGE", 2, 0)
+
+    # Check if Partner 0 slot is free or dead
+    s.load_static(S_PARTNER_0); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_pt_spawn)
+    s.load_static(S_PARTNER_0); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_pt_spawn)
+    s.j(l_pt_try1)
+
+    s.label(l_pt_spawn)
+    s.push_int(0); s.store_local(2)
+    s.push_hash("s_m_y_cop_01"); s.store_local(3)
+    l_pt_do = s.new_label("pt_do")
+    s.j(l_pt_do)
+
+    # Check if Partner 1 slot is free or dead
+    s.label(l_pt_try1)
+    l_pt_s1 = s.new_label("pt_s1")
+    s.load_static(S_PARTNER_1); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_pt_s1)
+    s.load_static(S_PARTNER_1); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_pt_s1)
+    s.j(l_pt_recall)
+
+    s.label(l_pt_s1)
+    s.push_int(1); s.store_local(2)
+    s.push_hash("s_m_y_swat_01"); s.store_local(3)
+
+    # Spawn partner in slot local(2)
+    s.label(l_pt_do)
+    s.load_local(3); s.call("__LOAD_MODEL"); s.jz(l_pt_end)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_float(2.4); s.push_float(0.5); s.push_float(0.0)
+    s.native("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", 4, 3); s.store_vec3_local(8)
+    s.push_int(6); s.load_local(3); s.load_vec3_local(8); s.push_float(0.0); s.push_int(1); s.push_int(1)
+    s.native("CREATE_PED", 8, 1); s.store_local(4)
+    s.load_local(3); s.native("SET_MODEL_AS_NO_LONGER_NEEDED", 1, 0)
+    s.load_local(4); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_pt_end)
+
+    # Store in slot 0 or 1 + buddy blip
+    l_st_p1 = s.new_label("pt_stp1")
+    l_st_pd = s.new_label("pt_stpd")
+    s.load_local(2); s.push_int(0); s.ieq_jz(l_st_p1)
+    emit_remove_blip_static(S_PT_BLIP_0)
+    s.load_local(4); s.store_static(S_PARTNER_0)
+    s.load_local(4); s.native("ADD_BLIP_FOR_ENTITY", 1, 1); s.store_static(S_PT_BLIP_0)
+    s.load_static(S_PT_BLIP_0); s.push_int(3); s.native("SET_BLIP_COLOUR", 2, 0)
+    s.load_static(S_PT_BLIP_0); s.push_float(0.75); s.native("SET_BLIP_SCALE", 2, 0)
+    s.j(l_st_pd)
+    s.label(l_st_p1)
+    emit_remove_blip_static(S_PT_BLIP_1)
+    s.load_local(4); s.store_static(S_PARTNER_1)
+    s.load_local(4); s.native("ADD_BLIP_FOR_ENTITY", 1, 1); s.store_static(S_PT_BLIP_1)
+    s.load_static(S_PT_BLIP_1); s.push_int(3); s.native("SET_BLIP_COLOUR", 2, 0)
+    s.load_static(S_PT_BLIP_1); s.push_float(0.75); s.native("SET_BLIP_SCALE", 2, 0)
+    s.label(l_st_pd)
+
+    # Arm, protect & bind partner to player's squad!
+    s.load_local(4); s.push_int(1); s.native("SET_PED_AS_COP", 2, 0)
+    s.load_local(4); s.load_static(S_COP_REL_GRP); s.native("SET_PED_RELATIONSHIP_GROUP_HASH", 2, 0)
+    s.load_local(4); s.load_local(7); s.native("SET_PED_AS_GROUP_MEMBER", 2, 0)
+    s.load_local(4); s.push_int(1); s.native("SET_PED_NEVER_LEAVES_GROUP", 2, 0)
+    s.load_local(4); s.push_int(46); s.push_int(1); s.native("SET_PED_COMBAT_ATTRIBUTES", 3, 0)
+    s.load_local(4); s.push_int(2); s.push_int(1); s.native("SET_PED_COMBAT_ATTRIBUTES", 3, 0)
+    s.load_local(4); s.push_int(2); s.native("SET_PED_COMBAT_ABILITY", 2, 0)
+    s.load_local(4); s.push_int(250); s.native("SET_ENTITY_HEALTH", 2, 0)
+    s.load_local(4); s.push_int(100); s.native("SET_PED_ARMOUR", 2, 0)
+    s.load_local(4); s.push_hash("WEAPON_COMBATPISTOL"); s.push_int(250); s.push_int(0); s.push_int(1)
+    s.native("GIVE_WEAPON_TO_PED", 5, 0)
+    s.load_local(4); s.push_hash("WEAPON_CARBINERIFLE"); s.push_int(300); s.push_int(0); s.push_int(1)
+    s.native("GIVE_WEAPON_TO_PED", 5, 0)
+
+    # If player is in a vehicle, put partner right into the next free passenger seat!
+    l_pt_foot = s.new_label("pt_foot")
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_pt_foot)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(5)
+    s.push_int(-2); s.store_local(6)
+    for seat_try in (0, 1, 2):
+        l_sf = s.new_label(f"pt_sf_{seat_try}")
+        s.load_local(6); s.push_int(-2); s.ieq_jz(l_sf)
+        s.load_local(5); s.push_int(seat_try); s.native("IS_VEHICLE_SEAT_FREE", 2, 1); s.jz(l_sf)
+        s.push_int(seat_try); s.store_local(6)
+        s.label(l_sf)
+    s.load_local(6); s.push_int(-2); s.ine(); s.jz(l_pt_foot)
+    # If car moving >= 2.5 m/s -> warp straight into seat; else walk & open door!
+    l_pt_walk = s.new_label("pt_walk")
+    s.load_local(5); s.native("GET_ENTITY_SPEED", 1, 1); s.push_float(2.5); s.fge(); s.jz(l_pt_walk)
+    s.load_local(4); s.load_local(5); s.load_local(6); s.native("SET_PED_INTO_VEHICLE", 3, 0)
+    s.j(l_pt_foot)
+    s.label(l_pt_walk)
+    s.load_local(4); s.load_local(5); s.push_int(10000); s.load_local(6); s.push_float(2.0); s.push_int(1); s.push_int(0)
+    s.native("TASK_ENTER_VEHICLE", 7, 0)
+
+    s.label(l_pt_foot)
+    s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+    emit_notify_str(s, "~b~PARCEIRO PM:~w~ Companheiro integrado a sua equipe! Ele entra no seu carro e da cobertura.")
+    s.j(l_pt_end)
+
+    # Recall both existing partners into player's car (or beside player) + heal!
+    s.label(l_pt_recall)
+    for seat_idx, p_st in [(0, S_PARTNER_0), (1, S_PARTNER_1)]:
+        l_rn = s.new_label(f"pt_rn_{seat_idx}")
+        s.load_static(p_st); s.store_local(4)
+        s.load_local(4); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_rn)
+        s.load_local(4); s.push_int(250); s.native("SET_ENTITY_HEALTH", 2, 0)
+        s.load_local(4); s.push_int(100); s.native("SET_PED_ARMOUR", 2, 0)
+        s.load_local(4); s.load_local(7); s.native("SET_PED_AS_GROUP_MEMBER", 2, 0)
+        l_rfoot = s.new_label(f"pt_rf_{seat_idx}")
+        s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("IS_PED_IN_ANY_VEHICLE", 2, 1); s.jz(l_rfoot)
+        s.native("PLAYER_PED_ID", 0, 1); s.push_int(0); s.native("GET_VEHICLE_PED_IS_IN", 2, 1); s.store_local(5)
+        s.load_local(5); s.push_int(seat_idx); s.native("IS_VEHICLE_SEAT_FREE", 2, 1); s.jz(l_rn)
+        s.load_local(4); s.load_local(5); s.push_int(seat_idx); s.native("SET_PED_INTO_VEHICLE", 3, 0)
+        s.j(l_rn)
+        s.label(l_rfoot)
+        s.native("PLAYER_PED_ID", 0, 1); s.push_float(2.0 + seat_idx); s.push_float(0.0); s.push_float(0.0)
+        s.native("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", 4, 3); s.store_vec3_local(8)
+        s.load_local(4); s.load_vec3_local(8); s.push_int(0); s.push_int(0); s.push_int(0); s.push_int(1)
+        s.native("SET_ENTITY_COORDS", 8, 0)
+        s.label(l_rn)
+    emit_notify_str(s, "~b~PARCEIROS PM:~w~ Equipe reagrupada na viatura com vida/colete restaurados!")
+
+    s.label(l_pt_end)
+    s.ret(0, 0)
+
+    # =========================================================
+    # __CMD_SEARCH() -> Revistar Suspeito / Pedestre (Busca Pessoal StopThePed!)
+    # locals: 2=target, 3=dist, 4..6=ppos, 7=roll
+    # =========================================================
+    s.func("__CMD_SEARCH", params=0, num_locals=6)
+    l_sr_found = s.new_label("sr_found")
+    l_sr_none = s.new_label("sr_none")
+    l_sr_end = s.new_label("sr_end")
+    s.push_int(0); s.store_local(2)
+
+    # 1. Check active callout suspects & stopped ped first (<15m)
+    for p_st in (S_SUS_PED_0, S_SUS_PED_1, S_SUS_PED_2, S_STOPPED_PED):
+        l_sn = s.new_label("sr_chk")
+        s.load_static(p_st); s.store_local(2)
+        s.load_local(2); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_sn)
+        s.load_local(2); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_sn)
+        s.load_local(2); s.call("__DIST_TO_PLAYER"); s.store_local(3)
+        s.load_local(3); s.push_float(15.0); s.flt(); s.jz(l_sn)
+        s.j(l_sr_found)
+        s.label(l_sn)
+
+    # 2. Fallback: closest pedestrian on the street (<10m, ignoring player & partners)
+    s.native("PLAYER_PED_ID", 0, 1); s.push_int(1); s.native("GET_ENTITY_COORDS", 2, 3); s.store_vec3_local(4)
+    s.push_int(0); s.store_local(2)
+    s.load_vec3_local(4); s.push_float(10.0); s.push_int(1); s.push_int(0); s.addr_local(2); s.push_int(0); s.push_int(1); s.push_int(-1)
+    s.native("GET_CLOSEST_PED", 10, 1); s.jz(l_sr_none)
+    s.load_local(2); s.native("DOES_ENTITY_EXIST", 1, 1); s.jz(l_sr_none)
+    s.load_local(2); s.native("PLAYER_PED_ID", 0, 1); s.ine(); s.jz(l_sr_none)
+    s.load_local(2); s.load_static(S_PARTNER_0); s.ine(); s.jz(l_sr_none)
+    s.load_local(2); s.load_static(S_PARTNER_1); s.ine(); s.jz(l_sr_none)
+    s.load_local(2); s.push_int(0); s.native("IS_ENTITY_DEAD", 2, 1); s.inot(); s.jz(l_sr_none)
+    s.load_local(2); s.store_static(S_STOPPED_PED)
+
+    s.label(l_sr_found)
+    # Disarm & keep hands up during frisk!
+    s.load_local(2); s.push_int(1); s.native("REMOVE_ALL_PED_WEAPONS", 2, 0)
+    s.load_local(2); s.push_int(1); s.native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 2, 0)
+    s.load_local(2); s.push_int(30000); s.native("PLAYER_PED_ID", 0, 1); s.push_int(-1); s.push_int(0)
+    s.native("TASK_HANDS_UP", 5, 0)
+    s.push_str("SELECT"); s.push_str("HUD_FRONTEND_DEFAULT_SOUNDSET"); s.call("__SOUND")
+
+    # Random realistic Brazilian Police search result (0..4)
+    s.push_int(0); s.push_int(5); s.native("GET_RANDOM_INT_IN_RANGE", 2, 1); s.store_local(7)
+    sr_cases = [
+        ("~r~REVISTA PESSOAL:~w~ Pistola .380 raspada + 12 pinos de cocaina apreendidos!",
+         "~r~FLAGRANTE!~w~ Arma ilegal e entorpecentes encontrados - use 'Prender / Algemar'!"),
+        ("~r~REVISTA PESSOAL:~w~ Celular com alerta de roubo (BO ativo no COPOM) + faca tatica!",
+         "~r~FLAGRANTE!~w~ Celular roubado confirmado no COPOM - pode algemar o suspeito!"),
+        ("~y~CONSULTA COPOM:~w~ Mandado de prisao em aberto encontrado no RG do abordado!",
+         "~y~PROCURADO!~w~ Mandado de prisao ativo - use 'Prender / Algemar'!"),
+        ("~y~REVISTA PESSOAL:~w~ 40g de maconha e dinheiro sem procedencia apreendidos (desarmado).",
+         "~y~ILICITO APREENDIDO!~w~ Drogas encontradas na revista - decida se vai prender."),
+        ("~g~REVISTA PESSOAL:~w~ Nada ilicito encontrado. Documentacao OK - cidadao liberado.",
+         "~g~NADA ILICITO:~w~ Revista limpa, sem armas ou mandados em aberto."),
+    ]
+    sr_lbls = [s.new_label(f"sr_r{i}") for i in range(len(sr_cases))]
+    s.load_local(7); s.switch([(i, sr_lbls[i]) for i in range(len(sr_cases))])
+    s.j(sr_lbls[0])
+    for i, (notif, sub) in enumerate(sr_cases):
+        s.label(sr_lbls[i])
+        emit_notify_str(s, notif)
+        emit_sub_str(s, sub, 6000)
+        s.j(l_sr_end)
+
+    s.label(l_sr_none)
+    emit_notify_str(s, "~y~PM:~w~ Aproxime-se mais (<10m) de um suspeito ou cidadao para revistar!")
+
+    s.label(l_sr_end)
     s.ret(0, 0)
 
     return s.build_rsc7(verify=True)
